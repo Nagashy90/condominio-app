@@ -10,6 +10,7 @@ export default function AdminPanel() {
   const [inmuebles, setInmuebles] = useState<any[]>([])
   const [pagosPendientes, setPagosPendientes] = useState<any[]>([])
   const [mensaje, setMensaje] = useState('')
+  const [sincronizandoBcv, setSincronizandoBcv] = useState(false)
 
   // Estados para crear nuevo recibo
   const [inmuebleRecibo, setInmuebleRecibo] = useState('')
@@ -41,6 +42,7 @@ export default function AdminPanel() {
       if (inmData) setInmuebles(inmData)
 
       cargarPagosPendientes(id)
+      sincronizarTasaBcv(id)
     }
   }
 
@@ -76,6 +78,32 @@ export default function AdminPanel() {
     if (!error) {
       setMensaje(`Tasa BCV actualizada a Bs. ${tasaBcv}`)
       cargarCondominios()
+    }
+  }
+
+  async function sincronizarTasaBcv(idCondo?: string) {
+    const targetId = idCondo || condoId
+    if (!targetId) return
+
+    setSincronizandoBcv(true)
+    try {
+      const res = await fetch('/api/tasa-bcv', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ condominioId: targetId }),
+      })
+      const data = await res.json()
+      if (res.ok && data?.tasa) {
+        setTasaBcv(data.tasa.toString())
+        setMensaje(`Tasa BCV sincronizada automáticamente: Bs. ${data.tasa}`)
+        cargarCondominios()
+      } else {
+        setMensaje(data?.error || 'No se pudo sincronizar la tasa con el BCV.')
+      }
+    } catch {
+      setMensaje('Error de conexión al consultar la tasa BCV.')
+    } finally {
+      setSincronizandoBcv(false)
     }
   }
 
@@ -156,9 +184,19 @@ export default function AdminPanel() {
                   onChange={(e) => setTasaBcv(e.target.value)}
                 />
               </div>
-              <button type="submit" className="w-full bg-slate-900 hover:bg-slate-800 text-white py-2.5 rounded-lg text-sm font-semibold">
-                Actualizar Tasa
-              </button>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <button type="submit" className="flex-1 bg-slate-900 hover:bg-slate-800 text-white py-2.5 rounded-lg text-sm font-semibold">
+                  Actualizar Manual
+                </button>
+                <button
+                  type="button"
+                  disabled={sincronizandoBcv}
+                  onClick={() => sincronizarTasaBcv()}
+                  className="flex-1 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white py-2.5 rounded-lg text-sm font-semibold"
+                >
+                  {sincronizandoBcv ? 'Sincronizando...' : 'Sincronizar con BCV'}
+                </button>
+              </div>
             </form>
 
             {/* Emitir Nuevo Recibo */}
