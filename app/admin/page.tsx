@@ -11,6 +11,8 @@ export default function AdminPanel() {
   const [pagosPendientes, setPagosPendientes] = useState<any[]>([])
   const [mensaje, setMensaje] = useState('')
   const [sincronizandoBcv, setSincronizandoBcv] = useState(false)
+  const [pagoARechazar, setPagoARechazar] = useState<{ pagoId: string; reciboId: string; info: string } | null>(null)
+  const [motivoRechazoInput, setMotivoRechazoInput] = useState('')
 
   // Estados para crear nuevo recibo
   const [inmuebleRecibo, setInmuebleRecibo] = useState('')
@@ -31,7 +33,7 @@ export default function AdminPanel() {
     setCondoId(id)
     setMensaje('')
     const condo = condominios.find(c => c.id === id)
-    if (condo) setTasaBcv(condo.tasa_bcv.toString())
+    if (condo) setTasaBcv(Number(condo.tasa_bcv).toFixed(2))
 
     if (id) {
       // Cargar inmuebles del condominio
@@ -53,7 +55,7 @@ export default function AdminPanel() {
       .select(`
         *,
         recibos (
-          id, mes_anio, monto_usd,
+          id, mes_anio, monto_usd, monto_abonado,
           inmuebles ( id, identificador, propietario_nombre, condominio_id )
         )
       `)
@@ -76,7 +78,9 @@ export default function AdminPanel() {
       .eq('id', condoId)
 
     if (!error) {
-      setMensaje(`Tasa BCV actualizada a Bs. ${tasaBcv}`)
+      const tasaFormateada = Number(tasaBcv).toFixed(2)
+      setTasaBcv(tasaFormateada)
+      setMensaje(`Tasa BCV actualizada a Bs. ${tasaFormateada}`)
       cargarCondominios()
     }
   }
@@ -94,8 +98,9 @@ export default function AdminPanel() {
       })
       const data = await res.json()
       if (res.ok && data?.tasa) {
-        setTasaBcv(data.tasa.toString())
-        setMensaje(`Tasa BCV sincronizada automáticamente: Bs. ${data.tasa}`)
+        const tasaFormateada = Number(data.tasa).toFixed(2)
+        setTasaBcv(tasaFormateada)
+        setMensaje(`Tasa BCV sincronizada automáticamente: Bs. ${tasaFormateada}`)
         cargarCondominios()
       } else {
         setMensaje(data?.error || 'No se pudo sincronizar la tasa con el BCV.')
@@ -107,14 +112,50 @@ export default function AdminPanel() {
     }
   }
 
-  async function gestionarPago(pagoId: string, reciboId: string, accion: 'aprobado' | 'rechazado') {
+  async function gestionarPago(pagoId: string, reciboId: string, accion: 'aprobado' | 'rechazado', motivo?: string) {
+    const motivoRechazo =
+      accion === 'rechazado'
+        ? (motivo?.trim() || 'Pago rechazado por la administración.')
+        : null
+
     await supabase.from('pagos').update({ estado: accion }).eq('id', pagoId)
-    
-    const nuevoEstadoRecibo = accion === 'aprobado' ? 'pagado' : 'pendiente'
-    await supabase.from('recibos').update({ estado: nuevoEstadoRecibo }).eq('id', reciboId)
+
+    let nuevoEstadoRecibo = 'pendiente'
+    let nuevoAbonado: number | undefined
+
+    if (accion === 'aprobado') {
+      const pago = pagosPendientes.find(p => p.id === pagoId)
+      const montoTotalUsd = Number(pago?.recibos?.monto_usd || 0)
+      const abonadoPrevio = Number(pago?.recibos?.monto_abonado || 0)
+      const tasa = Number(tasaBcv) || 1
+      const abonoUsd =
+        pago?.moneda === 'USD'
+          ? Number(pago?.monto_pagado || 0)
+          : Number(pago?.monto_pagado || 0) / tasa
+
+      nuevoAbonado = Number(Math.min(montoTotalUsd, abonadoPrevio + abonoUsd).toFixed(2))
+      nuevoEstadoRecibo = nuevoAbonado >= montoTotalUsd - 0.01 ? 'pagado' : 'pendiente'
+    }
+
+    await supabase
+      .from('recibos')
+      .update({
+        estado: nuevoEstadoRecibo,
+        motivo_rechazo: motivoRechazo,
+        ...(nuevoAbonado !== undefined ? { monto_abonado: nuevoAbonado } : {}),
+      })
+      .eq('id', reciboId)
 
     setMensaje(`Pago ${accion} correctamente.`)
     cargarPagosPendientes(condoId)
+  }
+
+  async function confirmarRechazo(e: React.FormEvent) {
+    e.preventDefault()
+    if (!pagoARechazar) return
+    await gestionarPago(pagoARechazar.pagoId, pagoARechazar.reciboId, 'rechazado', motivoRechazoInput)
+    setPagoARechazar(null)
+    setMotivoRechazoInput('')
   }
 
   async function crearRecibo(e: React.FormEvent) {
@@ -254,8 +295,13 @@ export default function AdminPanel() {
                       <p className="text-xs text-slate-500">
                         Recibo: {p.recibos?.mes_anio} | Método: <strong>{p.metodo}</strong> | Ref: <strong>{p.referencia}</strong>
                       </p>
+                      {p.created_at && (
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          Fecha y hora: <strong>{new Date(p.created_at).toLocaleString('es-VE', { dateStyle: 'short', timeStyle: 'short' })}</strong>
+                        </p>
+                      )}
                       <p className="text-sm font-semibold text-blue-600 mt-1">
-                        Reportado: {p.moneda} {p.monto_pagado}
+                        Reportado: {p.moneda} {Number(p.monto_pagado).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </p>
                     </div>
                     <div className="flex gap-2">
@@ -266,7 +312,14 @@ export default function AdminPanel() {
                         Aprobar
                       </button>
                       <button 
-                        onClick={() => gestionarPago(p.id, p.recibos.id, 'rechazado')}
+                        onClick={() => {
+                          setPagoARechazar({
+                            pagoId: p.id,
+                            reciboId: p.recibos.id,
+                            info: `${p.recibos?.inmuebles?.identificador} (${p.recibos?.mes_anio})`,
+                          })
+                          setMotivoRechazoInput('')
+                        }}
                         className="bg-red-100 hover:bg-red-200 text-red-700 px-3 py-1.5 rounded-lg text-xs font-semibold"
                       >
                         Rechazar
@@ -279,6 +332,49 @@ export default function AdminPanel() {
           </div>
         )}
       </div>
+
+      {/* Modal para motivo de rechazo */}
+      {pagoARechazar && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={confirmarRechazo}
+            className="bg-white w-full max-w-md rounded-2xl shadow-xl border border-slate-200 p-6 space-y-4"
+          >
+            <div>
+              <h3 className="text-lg font-bold text-slate-900">Rechazar pago</h3>
+              <p className="text-xs text-slate-500 mt-0.5">{pagoARechazar.info}</p>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1.5">
+                Motivo del rechazo (visible para el propietario)
+              </label>
+              <textarea
+                rows={3}
+                autoFocus
+                placeholder="Ej: Número de referencia incorrecto o monto incompleto"
+                className="w-full p-3 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+                value={motivoRechazoInput}
+                onChange={(e) => setMotivoRechazoInput(e.target.value)}
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPagoARechazar(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold"
+              >
+                Confirmar rechazo
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </main>
   )
 }

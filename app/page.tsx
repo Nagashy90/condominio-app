@@ -4,9 +4,14 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 
 export default function Home() {
-  const [condominios, setCondominios] = useState<any[]>([])
+  const [user, setUser] = useState<any>(null)
+  const [cargandoAuth, setCargandoAuth] = useState(true)
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [errorAuth, setErrorAuth] = useState('')
+
   const [condoSeleccionado, setCondoSeleccionado] = useState<any>(null)
-  const [inmuebles, setInmuebles] = useState<any[]>([])
+  const [inmuebleUsuario, setInmuebleUsuario] = useState<any>(null)
   const [inmuebleId, setInmuebleId] = useState('')
   const [recibos, setRecibos] = useState<any[]>([])
   
@@ -14,31 +19,67 @@ export default function Home() {
   const [reciboAPagar, setReciboAPagar] = useState<any>(null)
   const [metodo, setMetodo] = useState('Pago Móvil')
   const [referencia, setReferencia] = useState('')
+  const [montoAbonoUsd, setMontoAbonoUsd] = useState('')
   const [mensaje, setMensaje] = useState('')
 
-  // 1. Cargar lista de condominios al abrir la web
+  const formatoMonto = (valor: number) =>
+    new Intl.NumberFormat('es-VE', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(valor)
+
+  // 1. Verificar sesión y escuchar cambios de autenticación
   useEffect(() => {
-    async function cargarCondominios() {
-      const { data } = await supabase.from('condominios').select('*')
-      if (data) setCondominios(data)
-    }
-    cargarCondominios()
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setUser(session?.user ?? null)
+      setCargandoAuth(false)
+      if (session?.user) cargarDatosPropietario(session.user.id)
+    })
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null)
+      if (session?.user) {
+        cargarDatosPropietario(session.user.id)
+      } else {
+        setInmuebleUsuario(null)
+        setInmuebleId('')
+        setCondoSeleccionado(null)
+        setRecibos([])
+      }
+    })
+
+    return () => subscription.unsubscribe()
   }, [])
 
-  // 2. Cargar apartamentos cuando se elige un condominio
-  async function seleccionarCondominio(id: string) {
-    const condo = condominios.find(c => c.id === id)
-    setCondoSeleccionado(condo)
-    setInmuebleId('')
-    setRecibos([])
-    
-    if (id) {
-      const { data } = await supabase
-        .from('inmuebles')
-        .select('*')
-        .eq('condominio_id', id)
-      if (data) setInmuebles(data)
+  // 2. Cargar inmueble y condominio del propietario autenticado
+  async function cargarDatosPropietario(userId: string) {
+    const { data: inmueble } = await supabase
+      .from('inmuebles')
+      .select('*, condominios (*)')
+      .eq('user_id', userId)
+      .maybeSingle()
+
+    if (inmueble) {
+      setInmuebleUsuario(inmueble)
+      setInmuebleId(inmueble.id)
+      setCondoSeleccionado(inmueble.condominios)
+      seleccionarInmueble(inmueble.id)
     }
+  }
+
+  async function iniciarSesion(e: React.FormEvent) {
+    e.preventDefault()
+    setErrorAuth('')
+    const { error } = await supabase.auth.signInWithPassword({ email, password })
+    if (error) {
+      setErrorAuth('Correo o contraseña incorrectos.')
+    }
+  }
+
+  async function cerrarSesion() {
+    await supabase.auth.signOut()
+    setMensaje('')
+    setReciboAPagar(null)
   }
 
   // 3. Cargar recibos cuando se elige un apartamento
@@ -60,8 +101,15 @@ export default function Home() {
     e.preventDefault()
     if (!reciboAPagar || !referencia) return
 
-    const montoBs = (reciboAPagar.monto_usd * condoSeleccionado.tasa_bcv).toFixed(2)
-    const montoFinal = metodo === 'Zelle' ? reciboAPagar.monto_usd : Number(montoBs)
+    const restanteUsd = Math.max(0, Number(reciboAPagar.monto_usd) - Number(reciboAPagar.monto_abonado || 0))
+    const abono = Number(montoAbonoUsd)
+    if (!Number.isFinite(abono) || abono <= 0 || abono > restanteUsd + 0.01) {
+      setMensaje(`El monto a pagar debe ser mayor a $0 y menor o igual a $${formatoMonto(restanteUsd)}.`)
+      return
+    }
+
+    const montoBs = (abono * condoSeleccionado.tasa_bcv).toFixed(2)
+    const montoFinal = metodo === 'Zelle' ? Number(abono.toFixed(2)) : Number(montoBs)
     const moneda = metodo === 'Zelle' ? 'USD' : 'VES'
 
     const { error } = await supabase.from('pagos').insert({
@@ -73,10 +121,10 @@ export default function Home() {
     })
 
     if (!error) {
-      // Actualizar estado del recibo a 'en_revision'
+      // Actualizar estado del recibo a 'en_revision' y limpiar motivo de rechazo previo
       await supabase
         .from('recibos')
-        .update({ estado: 'en_revision' })
+        .update({ estado: 'en_revision', motivo_rechazo: null })
         .eq('id', reciboAPagar.id)
 
       setMensaje('¡Pago reportado con éxito! La junta de condominio lo verificará pronto.')
@@ -89,44 +137,102 @@ export default function Home() {
   }
 
   return (
-    <main className="min-h-screen bg-slate-50 p-6 md:p-12 text-slate-800">
-      <div className="max-w-2xl mx-auto bg-white rounded-2xl shadow-sm border border-slate-200 p-6 md:p-8">
-        <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold text-blue-600">MiCondominio.ve</h1>
-          <p className="text-slate-500 mt-1">Consulta y paga tu recibo de condominio en línea</p>
-        </div>
-
-        {/* Selector de Condominio */}
-        <div className="mb-5">
-          <label className="block text-sm font-semibold mb-2">1. Selecciona tu Condominio</label>
-          <select 
-            className="w-full p-3 border border-slate-300 rounded-xl bg-white"
-            onChange={(e) => seleccionarCondominio(e.target.value)}
-            defaultValue=""
-          >
-            <option value="" disabled>-- Elige un edificio o urbanización --</option>
-            {condominios.map(c => (
-              <option key={c.id} value={c.id}>{c.nombre} ({c.ciudad})</option>
-            ))}
-          </select>
-        </div>
-
-        {/* Selector de Apartamento */}
-        {condoSeleccionado && (
-          <div className="mb-6">
-            <label className="block text-sm font-semibold mb-2">2. Selecciona tu Apartamento / Casa</label>
-            <select 
-              className="w-full p-3 border border-slate-300 rounded-xl bg-white"
-              value={inmuebleId}
-              onChange={(e) => seleccionarInmueble(e.target.value)}
-            >
-              <option value="" disabled>-- Elige tu inmueble --</option>
-              {inmuebles.map(i => (
-                <option key={i.id} value={i.id}>{i.identificador} - {i.propietario_nombre}</option>
-              ))}
-            </select>
+    <main className="min-h-screen bg-slate-100 text-slate-800 pb-12">
+      {/* Banner superior */}
+      <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-emerald-900 text-white">
+        <div className="max-w-2xl mx-auto px-4 py-6 md:py-8 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <img src="/icon.svg" alt="Los Ruiseñores" className="w-12 h-12 rounded-xl shadow-md ring-2 ring-white/20" />
+            <div>
+              <h1 className="text-xl md:text-2xl font-bold tracking-tight">
+                Condominio Los Ruiseñores
+              </h1>
+              <p className="text-xs md:text-sm text-blue-100/80">Consulta y paga tu recibo en línea</p>
+            </div>
           </div>
-        )}
+          <div className="flex items-center gap-2">
+            {user && (
+              <button
+                onClick={cerrarSesion}
+                className="text-xs font-semibold text-white bg-white/10 hover:bg-white/20 border border-white/20 px-3.5 py-2 rounded-xl transition backdrop-blur-sm"
+              >
+                Cerrar sesión
+              </button>
+            )}
+            <a
+              href="/admin"
+              className="text-xs font-semibold text-white bg-white/10 hover:bg-white/20 border border-white/20 px-3.5 py-2 rounded-xl transition backdrop-blur-sm"
+            >
+              Panel Admin
+            </a>
+          </div>
+        </div>
+      </div>
+
+      <div className="max-w-2xl mx-auto px-4 -mt-4">
+        <div className="bg-white rounded-2xl shadow-md border border-slate-200 p-5 md:p-8">
+          {cargandoAuth ? (
+            <p className="text-center text-sm text-slate-500 py-8">Cargando sesión...</p>
+          ) : !user ? (
+            <form onSubmit={iniciarSesion} className="space-y-4 max-w-sm mx-auto py-4">
+              <div className="text-center mb-4">
+                <h2 className="text-lg font-bold text-slate-900">Acceso de Propietarios</h2>
+                <p className="text-xs text-slate-500 mt-1">Ingresa con tu correo y contraseña</p>
+              </div>
+              {errorAuth && (
+                <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-medium">
+                  {errorAuth}
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Correo electrónico</label>
+                <input
+                  type="email"
+                  required
+                  placeholder="propietario@correo.com"
+                  className="w-full p-3 border border-slate-300 rounded-xl text-sm"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Contraseña</label>
+                <input
+                  type="password"
+                  required
+                  placeholder="••••••••"
+                  className="w-full p-3 border border-slate-300 rounded-xl text-sm"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-xl text-sm font-semibold transition"
+              >
+                Iniciar Sesión
+              </button>
+            </form>
+          ) : !inmuebleUsuario ? (
+            <div className="text-center py-8 space-y-2">
+              <p className="text-sm font-semibold text-slate-700">Tu cuenta aún no está vinculada a un inmueble.</p>
+              <p className="text-xs text-slate-500">Solicita al administrador que asocie tu usuario a tu apartamento.</p>
+            </div>
+          ) : (
+            <>
+              <div className="mb-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 bg-slate-50 border border-slate-200 px-4 py-3 rounded-xl">
+                <div>
+                  <p className="text-xs text-slate-500">{condoSeleccionado?.nombre}</p>
+                  <p className="text-sm font-bold text-slate-900">
+                    {inmuebleUsuario.identificador} — {inmuebleUsuario.propietario_nombre}
+                  </p>
+                </div>
+                {condoSeleccionado && (
+                  <span className="text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 px-3 py-1 rounded-full self-start sm:self-center">
+                    Tasa BCV: Bs. {formatoMonto(Number(condoSeleccionado.tasa_bcv))}
+                  </span>
+                )}
+              </div>
 
         {mensaje && (
           <div className="mb-6 p-4 bg-green-50 border border-green-200 text-green-700 rounded-xl text-sm font-medium">
@@ -134,29 +240,102 @@ export default function Home() {
           </div>
         )}
 
+        {/* Resumen de Saldo del Propietario */}
+        {inmuebleId && condoSeleccionado && (
+          (() => {
+            const totalPendienteUsd = recibos
+              .filter(r => r.estado === 'pendiente')
+              .reduce((acc, r) => acc + Math.max(0, Number(r.monto_usd || 0) - Number(r.monto_abonado || 0)), 0)
+            const totalRevisionUsd = recibos
+              .filter(r => r.estado === 'en_revision')
+              .reduce((acc, r) => acc + Math.max(0, Number(r.monto_usd || 0) - Number(r.monto_abonado || 0)), 0)
+            const totalPendienteBs = formatoMonto(totalPendienteUsd * Number(condoSeleccionado.tasa_bcv))
+
+            return (
+              <div className={`mb-6 p-4 rounded-xl border ${totalPendienteUsd > 0 ? 'bg-rose-50 border-rose-200' : 'bg-emerald-50 border-emerald-200'}`}>
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                      Tu Saldo Pendiente
+                    </p>
+                    <p className={`text-2xl font-bold ${totalPendienteUsd > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
+                      ${formatoMonto(totalPendienteUsd)}
+                      <span className="text-sm font-semibold text-slate-600 ml-2">
+                        (Bs. {totalPendienteBs})
+                      </span>
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+                    <span className="text-xs font-medium bg-white/80 text-slate-700 border border-slate-200 px-3 py-1.5 rounded-full">
+                      Calculado a: <strong>Bs. {formatoMonto(Number(condoSeleccionado.tasa_bcv))}</strong> ({new Date().toLocaleString('es-VE', { dateStyle: 'short', timeStyle: 'short' })})
+                    </span>
+                    {totalRevisionUsd > 0 && (
+                      <span className="text-xs font-semibold bg-amber-100 text-amber-800 px-3 py-1.5 rounded-full">
+                        En revisión: ${formatoMonto(totalRevisionUsd)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )
+          })()
+        )}
+
         {/* Lista de Recibos */}
         {recibos.length > 0 && (
           <div className="space-y-4">
             <h2 className="text-lg font-bold border-b pb-2">Tus Recibos</h2>
             {recibos.map(r => {
-              const montoBs = (r.monto_usd * condoSeleccionado.tasa_bcv).toFixed(2)
+              const abonadoUsd = Number(r.monto_abonado || 0)
+              const restanteUsd = Math.max(0, Number(r.monto_usd) - abonadoUsd)
+              const montoBs = formatoMonto(restanteUsd * condoSeleccionado.tasa_bcv)
+              const bordeEstado =
+                r.estado === 'pagado'
+                  ? 'border-l-4 border-l-emerald-500'
+                  : r.estado === 'en_revision'
+                    ? 'border-l-4 border-l-amber-500'
+                    : 'border-l-4 border-l-rose-500'
+
               return (
-                <div key={r.id} className="p-4 border border-slate-200 rounded-xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-slate-50">
+                <div key={r.id} className={`p-4 border border-slate-200 ${bordeEstado} rounded-xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white shadow-xs`}>
                   <div>
                     <span className="text-xs font-bold uppercase tracking-wider text-slate-400">{r.mes_anio}</span>
                     <h3 className="font-semibold text-slate-800">{r.concepto}</h3>
                     <p className="text-sm text-slate-600 mt-1">
-                      Monto: <strong className="text-slate-900">${r.monto_usd}</strong> 
-                      <span className="text-slate-400 mx-2">|</span> 
-                      <strong className="text-blue-600">Bs. {montoBs}</strong>
+                      {abonadoUsd > 0 && r.estado !== 'pagado' ? (
+                        <>
+                          Total: <strong>${formatoMonto(Number(r.monto_usd))}</strong>
+                          <span className="text-slate-400 mx-1.5">|</span>
+                          Abonado: <strong className="text-emerald-700">${formatoMonto(abonadoUsd)}</strong>
+                          <span className="text-slate-400 mx-1.5">|</span>
+                          Resta: <strong className="text-rose-700">${formatoMonto(restanteUsd)}</strong>
+                          <span className="text-slate-400 mx-1.5">|</span>
+                          <strong className="text-blue-600">Bs. {montoBs}</strong>
+                        </>
+                      ) : (
+                        <>
+                          Monto: <strong className="text-slate-900">${r.monto_usd}</strong>
+                          <span className="text-slate-400 mx-2">|</span>
+                          <strong className="text-blue-600">Bs. {montoBs}</strong>
+                        </>
+                      )}
                     </p>
+                    {r.estado === 'pendiente' && r.motivo_rechazo && (
+                      <p className="mt-2 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                        <strong>Pago rechazado:</strong> {r.motivo_rechazo}
+                      </p>
+                    )}
                   </div>
 
-                  <div>
+                  <div className="shrink-0">
                     {r.estado === 'pendiente' && (
                       <button 
-                        onClick={() => { setReciboAPagar(r); setMensaje('') }}
-                        className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-semibold transition"
+                        onClick={() => {
+                          setReciboAPagar(r)
+                          setMontoAbonoUsd(restanteUsd.toFixed(2))
+                          setMensaje('')
+                        }}
+                        className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition"
                       >
                         Reportar Pago
                       </button>
@@ -188,15 +367,31 @@ export default function Home() {
             </div>
 
             <div>
+              <label className="block text-xs font-semibold mb-1">
+                Monto a pagar en USD (puede ser parcial)
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0.01"
+                max={Math.max(0, Number(reciboAPagar.monto_usd) - Number(reciboAPagar.monto_abonado || 0))}
+                required
+                className="w-full p-2.5 border rounded-lg bg-white text-sm"
+                value={montoAbonoUsd}
+                onChange={(e) => setMontoAbonoUsd(e.target.value)}
+              />
+            </div>
+
+            <div>
               <label className="block text-xs font-semibold mb-1">Método utilizado</label>
               <select 
                 className="w-full p-2.5 border rounded-lg bg-white text-sm"
                 value={metodo}
                 onChange={(e) => setMetodo(e.target.value)}
               >
-                <option value="Pago Móvil">Pago Móvil (Bs. {(reciboAPagar.monto_usd * condoSeleccionado.tasa_bcv).toFixed(2)})</option>
-                <option value="Transferencia">Transferencia Nacional (Bs. {(reciboAPagar.monto_usd * condoSeleccionado.tasa_bcv).toFixed(2)})</option>
-                <option value="Zelle">Zelle (${reciboAPagar.monto_usd})</option>
+                <option value="Pago Móvil">Pago Móvil (Bs. {formatoMonto((Number(montoAbonoUsd) || 0) * condoSeleccionado.tasa_bcv)})</option>
+                <option value="Transferencia">Transferencia Nacional (Bs. {formatoMonto((Number(montoAbonoUsd) || 0) * condoSeleccionado.tasa_bcv)})</option>
+                <option value="Zelle">Zelle (${formatoMonto(Number(montoAbonoUsd) || 0)})</option>
               </select>
             </div>
 
@@ -222,6 +417,9 @@ export default function Home() {
             </div>
           </form>
         )}
+            </>
+          )}
+        </div>
       </div>
     </main>
   )
