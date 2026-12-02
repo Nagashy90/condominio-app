@@ -39,3 +39,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# importaciones con datos personales de propietarios (nombres, deudas)
+/supabase/importacion/
