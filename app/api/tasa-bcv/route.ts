@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { supabase } from '@/lib/supabase'
+import { crearClienteConToken } from '@/lib/supabase'
 
 const BCV_API_URL = 'https://ve.dolarapi.com/v1/dolares/oficial'
 
@@ -34,18 +34,33 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
+    const token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '')
+    if (!token) {
+      return NextResponse.json(
+        { error: 'Debes iniciar sesión como administrador para actualizar la tasa.' },
+        { status: 401 }
+      )
+    }
+
     const body = await request.json().catch(() => ({}))
     const condominioId = typeof body?.condominioId === 'string' ? body.condominioId : null
 
+    if (!condominioId) {
+      return NextResponse.json(
+        { error: 'Falta el condominio a actualizar.' },
+        { status: 400 }
+      )
+    }
+
     const info = await obtenerTasaOficialBcv()
 
-    const query = supabase
+    // Se usa el token del administrador: RLS decide si puede
+    // actualizar ese condominio o no.
+    const cliente = crearClienteConToken(token)
+    const { error } = await cliente
       .from('condominios')
       .update({ tasa_bcv: info.tasa })
-
-    const { error } = condominioId
-      ? await query.eq('id', condominioId)
-      : await query.neq('id', '00000000-0000-0000-0000-000000000000')
+      .eq('id', condominioId)
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 })

@@ -1,7 +1,9 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import Link from 'next/link'
 import { supabase } from '../../lib/supabase'
+import { obtenerPerfil } from '../../lib/auth'
 
 export default function AdminPanel() {
   const [condominios, setCondominios] = useState<any[]>([])
@@ -10,6 +12,7 @@ export default function AdminPanel() {
   const [inmuebles, setInmuebles] = useState<any[]>([])
   const [pagosPendientes, setPagosPendientes] = useState<any[]>([])
   const [mensaje, setMensaje] = useState('')
+  const [toast, setToast] = useState<{ id: number; tipo: 'exito' | 'error'; texto: string } | null>(null)
   const [sincronizandoBcv, setSincronizandoBcv] = useState(false)
   const [pagoARechazar, setPagoARechazar] = useState<{ pagoId: string; reciboId: string; info: string } | null>(null)
   const [motivoRechazoInput, setMotivoRechazoInput] = useState('')
@@ -19,10 +22,82 @@ export default function AdminPanel() {
   const [mesAnio, setMesAnio] = useState('Diciembre 2026')
   const [concepto, setConcepto] = useState('Cuota ordinaria de condominio')
   const [montoUsd, setMontoUsd] = useState('')
+  const [errorRecibo, setErrorRecibo] = useState<{ campo: '' | 'inmueble' | 'mes' | 'monto' | 'concepto'; texto: string }>({ campo: '', texto: '' })
+
+  // Control de acceso
+  const [estadoAcceso, setEstadoAcceso] = useState<'cargando' | 'sin_sesion' | 'sin_permiso' | 'autorizado'>('cargando')
+  const [emailAcceso, setEmailAcceso] = useState('')
+  const [passwordAcceso, setPasswordAcceso] = useState('')
+  const [errorAcceso, setErrorAcceso] = useState('')
+  const [nombreAdmin, setNombreAdmin] = useState<string | null>(null)
+
+  async function verificarAcceso() {
+    const { data: { session } } = await supabase.auth.getSession()
+    if (!session) {
+      setEstadoAcceso('sin_sesion')
+      return
+    }
+
+    const perfil = await obtenerPerfil()
+    if (perfil?.rol === 'admin') {
+      resetearPanel()
+      setNombreAdmin(perfil.nombre)
+      setEstadoAcceso('autorizado')
+      cargarCondominios()
+    } else {
+      setEstadoAcceso('sin_permiso')
+    }
+  }
+
+  // Deja el panel limpio: ninguna selección ni mensaje de una sesión anterior
+  function resetearPanel() {
+    setCondominios([])
+    setCondoId('')
+    setTasaBcv('')
+    setInmuebles([])
+    setPagosPendientes([])
+    setMensaje('')
+    setSincronizandoBcv(false)
+    setPagoARechazar(null)
+    setMotivoRechazoInput('')
+    setInmuebleRecibo('')
+    setMontoUsd('')
+    setErrorRecibo({ campo: '', texto: '' })
+    setToast(null)
+  }
 
   useEffect(() => {
-    cargarCondominios()
+    // Sincroniza el estado de acceso con Supabase (sistema externo).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    verificarAcceso()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  async function iniciarSesionAdmin(e: React.FormEvent) {
+    e.preventDefault()
+    setErrorAcceso('')
+    const { error } = await supabase.auth.signInWithPassword({
+      email: emailAcceso,
+      password: passwordAcceso,
+    })
+
+    if (error) {
+      setErrorAcceso('Correo o contraseña incorrectos.')
+      return
+    }
+
+    setEstadoAcceso('cargando')
+    await verificarAcceso()
+  }
+
+  async function cerrarSesionAdmin() {
+    await supabase.auth.signOut()
+    resetearPanel()
+    setEstadoAcceso('sin_sesion')
+    setEmailAcceso('')
+    setPasswordAcceso('')
+    setErrorAcceso('')
+  }
 
   async function cargarCondominios() {
     const { data } = await supabase.from('condominios').select('*')
@@ -91,9 +166,13 @@ export default function AdminPanel() {
 
     setSincronizandoBcv(true)
     try {
+      const { data: { session } } = await supabase.auth.getSession()
       const res = await fetch('/api/tasa-bcv', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session ? { Authorization: `Bearer ${session.access_token}` } : {}),
+        },
         body: JSON.stringify({ condominioId: targetId }),
       })
       const data = await res.json()
@@ -160,20 +239,143 @@ export default function AdminPanel() {
 
   async function crearRecibo(e: React.FormEvent) {
     e.preventDefault()
-    if (!inmuebleRecibo || !montoUsd) return
+    setErrorRecibo({ campo: '', texto: '' })
+
+    if (!inmuebleRecibo) {
+      setErrorRecibo({ campo: 'inmueble', texto: 'Selecciona un apartamento.' })
+      return
+    }
+
+    if (!mesAnio.trim()) {
+      setErrorRecibo({ campo: 'mes', texto: 'Indica el mes del recibo.' })
+      return
+    }
+
+    if (!concepto.trim()) {
+      setErrorRecibo({ campo: 'concepto', texto: 'Indica el concepto del cobro.' })
+      return
+    }
+
+    const monto = Number(montoUsd)
+    if (!montoUsd.trim() || !Number.isFinite(monto) || monto <= 0) {
+      setErrorRecibo({ campo: 'monto', texto: 'Ingresa un monto mayor a 0.' })
+      return
+    }
 
     const { error } = await supabase.from('recibos').insert({
       inmueble_id: inmuebleRecibo,
-      mes_anio: mesAnio,
-      concepto,
-      monto_usd: Number(montoUsd),
+      mes_anio: mesAnio.trim(),
+      concepto: concepto.trim(),
+      monto_usd: monto,
       estado: 'pendiente'
     })
 
-    if (!error) {
-      setMensaje('¡Nuevo recibo emitido con éxito!')
-      setMontoUsd('')
+    if (error) {
+      setToast({
+        id: Date.now(),
+        tipo: 'error',
+        texto: `No se pudo emitir el recibo: ${error.message}`,
+      })
+      return
     }
+
+    setToast({
+      id: Date.now(),
+      tipo: 'exito',
+      texto: `Recibo de ${mesAnio} emitido con éxito.`,
+    })
+    setMontoUsd('')
+  }
+
+  // El aviso se cierra solo a los 3 segundos
+  useEffect(() => {
+    if (!toast) return
+    const timer = setTimeout(() => setToast(null), 3000)
+    return () => clearTimeout(timer)
+  }, [toast])
+
+  // Pantallas de acceso: se muestran antes del panel
+  if (estadoAcceso === 'cargando') {
+    return (
+      <main className="min-h-screen bg-slate-100 flex items-center justify-center text-slate-500 text-sm">
+        Verificando acceso…
+      </main>
+    )
+  }
+
+  if (estadoAcceso === 'sin_sesion') {
+    return (
+      <main className="min-h-screen bg-slate-100 flex items-center justify-center p-6 text-slate-800">
+        <form
+          onSubmit={iniciarSesionAdmin}
+          className="w-full max-w-sm bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4"
+        >
+          <div>
+            <h1 className="text-xl font-bold text-slate-900">Acceso de administración</h1>
+            <p className="text-sm text-slate-500 mt-1">Solo personal autorizado</p>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold mb-1">Correo</label>
+            <input
+              type="email"
+              required
+              className="w-full p-2.5 border rounded-lg text-sm bg-white text-slate-900"
+              value={emailAcceso}
+              onChange={(e) => setEmailAcceso(e.target.value)}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold mb-1">Contraseña</label>
+            <input
+              type="password"
+              required
+              className="w-full p-2.5 border rounded-lg text-sm bg-white text-slate-900"
+              value={passwordAcceso}
+              onChange={(e) => setPasswordAcceso(e.target.value)}
+            />
+          </div>
+
+          {errorAcceso && (
+            <p className="text-xs font-medium text-red-600">{errorAcceso}</p>
+          )}
+
+          <button
+            type="submit"
+            className="w-full bg-blue-600 hover:bg-blue-700 text-white py-2.5 rounded-lg text-sm font-semibold"
+          >
+            Entrar
+          </button>
+
+          <Link href="/" className="block text-center text-xs text-slate-500 hover:underline">
+            ← Volver al portal de vecinos
+          </Link>
+        </form>
+      </main>
+    )
+  }
+
+  if (estadoAcceso === 'sin_permiso') {
+    return (
+      <main className="min-h-screen bg-slate-100 flex items-center justify-center p-6 text-slate-800">
+        <div className="w-full max-w-sm bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4 text-center">
+          <h1 className="text-lg font-bold text-slate-900">Sin permiso</h1>
+          <p className="text-sm text-slate-600">
+            Tu cuenta no tiene rol de administrador. Pide acceso a la junta de condominio.
+          </p>
+          <button
+            onClick={cerrarSesionAdmin}
+            className="w-full border rounded-lg py-2.5 text-sm text-slate-600 hover:bg-slate-100"
+          >
+            Cerrar sesión
+          </button>
+          <Link href="/" className="block text-xs text-slate-500 hover:underline">
+            ← Volver al portal de vecinos
+          </Link>
+        </div>
+      </main>
+    )
   }
 
   return (
@@ -183,10 +385,21 @@ export default function AdminPanel() {
           <div>
             <h1 className="text-2xl font-bold text-slate-900">Panel de Administración</h1>
             <p className="text-sm text-slate-500">Gestiona recibos, tasa BCV y aprueba pagos</p>
+            {nombreAdmin && (
+              <p className="text-xs text-slate-400 mt-1">Sesión: {nombreAdmin}</p>
+            )}
           </div>
-          <a href="/" className="text-sm font-semibold text-blue-600 hover:underline">
-            ← Ir a vista de Vecinos
-          </a>
+          <div className="flex items-center gap-3">
+            <Link href="/" className="text-sm font-semibold text-blue-600 hover:underline">
+              ← Ir a vista de Vecinos
+            </Link>
+            <button
+              onClick={cerrarSesionAdmin}
+              className="text-sm font-semibold text-slate-600 border rounded-lg px-3 py-1.5 hover:bg-slate-100"
+            >
+              Cerrar sesión
+            </button>
+          </div>
         </div>
 
         {/* Selector de Condominio */}
@@ -241,36 +454,59 @@ export default function AdminPanel() {
             </form>
 
             {/* Emitir Nuevo Recibo */}
-            <form onSubmit={crearRecibo} className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-3">
+            <form onSubmit={crearRecibo} noValidate className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-3">
               <h2 className="text-lg font-bold">Emitir Nuevo Recibo</h2>
               <select 
-                required
-                className="w-full p-2.5 border rounded-lg text-sm bg-white"
+                className={`w-full p-2.5 border rounded-lg text-sm bg-white ${errorRecibo.campo === 'inmueble' ? 'border-red-400' : ''}`}
                 value={inmuebleRecibo}
-                onChange={(e) => setInmuebleRecibo(e.target.value)}
+                onChange={(e) => {
+                  setInmuebleRecibo(e.target.value)
+                  setErrorRecibo({ campo: '', texto: '' })
+                }}
               >
                 <option value="" disabled>-- Selecciona apartamento --</option>
                 {inmuebles.map(i => (
                   <option key={i.id} value={i.id}>{i.identificador} - {i.propietario_nombre}</option>
                 ))}
               </select>
+              {errorRecibo.campo === 'inmueble' && (
+                <p className="text-xs font-medium text-red-600">{errorRecibo.texto}</p>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 <input 
-                  type="text" required placeholder="Mes (Ej: Dic 2026)"
-                  className="p-2.5 border rounded-lg text-sm"
-                  value={mesAnio} onChange={(e) => setMesAnio(e.target.value)}
+                  type="text" placeholder="Mes (Ej: Dic 2026)"
+                  className={`p-2.5 border rounded-lg text-sm ${errorRecibo.campo === 'mes' ? 'border-red-400' : ''}`}
+                  value={mesAnio}
+                  onChange={(e) => {
+                    setMesAnio(e.target.value)
+                    setErrorRecibo({ campo: '', texto: '' })
+                  }}
                 />
                 <input 
-                  type="number" step="0.01" required placeholder="Monto USD ($)"
-                  className="p-2.5 border rounded-lg text-sm"
-                  value={montoUsd} onChange={(e) => setMontoUsd(e.target.value)}
+                  type="number" step="0.01" placeholder="Monto USD ($)"
+                  className={`p-2.5 border rounded-lg text-sm ${errorRecibo.campo === 'monto' ? 'border-red-400' : ''}`}
+                  value={montoUsd}
+                  onChange={(e) => {
+                    setMontoUsd(e.target.value)
+                    setErrorRecibo({ campo: '', texto: '' })
+                  }}
                 />
               </div>
+              {(errorRecibo.campo === 'mes' || errorRecibo.campo === 'monto') && (
+                <p className="text-xs font-medium text-red-600">{errorRecibo.texto}</p>
+              )}
               <input 
-                type="text" required placeholder="Concepto"
-                className="w-full p-2.5 border rounded-lg text-sm"
-                value={concepto} onChange={(e) => setConcepto(e.target.value)}
+                type="text" placeholder="Concepto"
+                className={`w-full p-2.5 border rounded-lg text-sm ${errorRecibo.campo === 'concepto' ? 'border-red-400' : ''}`}
+                value={concepto}
+                onChange={(e) => {
+                  setConcepto(e.target.value)
+                  setErrorRecibo({ campo: '', texto: '' })
+                }}
               />
+              {errorRecibo.campo === 'concepto' && (
+                <p className="text-xs font-medium text-red-600">{errorRecibo.texto}</p>
+              )}
               <button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white py-2.5 rounded-lg text-sm font-semibold">
                 Emitir Recibo
               </button>
@@ -373,6 +609,34 @@ export default function AdminPanel() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Aviso flotante (se cierra solo) */}
+      {toast && (
+        <div className="fixed bottom-6 right-6 z-50" role="status" aria-live="polite">
+          <div
+            className={`toast-in flex items-start gap-3 bg-white rounded-xl border px-4 py-3 shadow-lg ${
+              toast.tipo === 'exito' ? 'border-green-200' : 'border-red-200'
+            }`}
+          >
+            <span
+              className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white ${
+                toast.tipo === 'exito' ? 'bg-green-500' : 'bg-red-500'
+              }`}
+            >
+              {toast.tipo === 'exito' ? '✓' : '!'}
+            </span>
+            <p className="text-sm text-slate-700">{toast.texto}</p>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              aria-label="Cerrar aviso"
+              className="ml-2 text-slate-400 hover:text-slate-600 leading-none text-lg"
+            >
+              ×
+            </button>
+          </div>
         </div>
       )}
     </main>
