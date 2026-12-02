@@ -7,6 +7,17 @@ import { supabase } from '../lib/supabase'
 // Día límite para reportar el pago de cada mes
 const DIA_LIMITE_PAGO = 16
 
+// TODO: datos bancarios reales del condominio.
+// Mientras "numeroCuenta" esté vacío, el portal muestra un aviso en vez
+// de datos falsos, para que nadie transfiera a una cuenta equivocada.
+const DATOS_TRANSFERENCIA = {
+  banco: '',
+  tipoCuenta: '',
+  numeroCuenta: '',
+  rif: '',
+  titular: '',
+}
+
 // Fila de datos con botón para copiar al portapapeles
 function DatoCopiable({
   etiqueta,
@@ -87,8 +98,8 @@ export default function Home() {
     monto_usd: number
     monto_abonado?: number | null
   } | null>(null)
-  const [metodo, setMetodo] = useState('')
-  const [errorMetodo, setErrorMetodo] = useState('')
+  // El condominio solo acepta transferencia bancaria por ahora.
+  const metodo: string = 'Transferencia'
   const [referencia, setReferencia] = useState('')
   const [montoAbonoUsd, setMontoAbonoUsd] = useState('')
   const [mensaje, setMensaje] = useState('')
@@ -198,8 +209,6 @@ export default function Home() {
     setMostrarConfirmacion(false)
     setErrorMonto('')
     setErrorReferencia('')
-    setMetodo('')
-    setErrorMetodo('')
   }
 
   // 3. Cargar recibos cuando se elige un apartamento
@@ -226,7 +235,6 @@ export default function Home() {
 
     setErrorMonto('')
     setErrorReferencia('')
-    setErrorMetodo('')
 
     if (!Number.isFinite(abono) || abono <= 0) {
       setErrorMonto('El monto debe ser mayor a $0.')
@@ -235,11 +243,6 @@ export default function Home() {
 
     if (abono > restanteUsd + 0.01) {
       setErrorMonto(`El monto no puede superar el saldo pendiente: $${formatoMonto(restanteUsd)}.`)
-      return
-    }
-
-    if (!metodo) {
-      setErrorMetodo('Escoge el método de pago que usaste.')
       return
     }
 
@@ -260,22 +263,19 @@ export default function Home() {
     const restante = Math.max(0, Number(recibo.monto_usd) - Number(recibo.monto_abonado || 0))
     setReciboAPagar(recibo)
     setMontoAbonoUsd(restante.toFixed(2))
-    setMetodo('')
     setMensaje('')
     setErrorMonto('')
     setErrorReferencia('')
-    setErrorMetodo('')
     setAvisoPagoPara(null)
   }
 
   // 5. Guardar el reporte de pago confirmado
   async function reportarPago() {
-    if (!reciboAPagar || !referencia || !metodo) return
+    if (!reciboAPagar || !referencia) return
 
     const abono = Number(montoAbonoUsd)
-    const montoBs = (abono * condoSeleccionado.tasa_bcv).toFixed(2)
-    const montoFinal = metodo === 'Zelle' ? Number(abono.toFixed(2)) : Number(montoBs)
-    const moneda = metodo === 'Zelle' ? 'USD' : 'VES'
+    const montoFinal = Number((abono * Number(condoSeleccionado.tasa_bcv)).toFixed(2))
+    const moneda = 'VES'
 
     setEnviando(true)
     const { error } = await supabase.from('pagos').insert({
@@ -539,34 +539,22 @@ export default function Home() {
         {reciboAPagar && (
           <form ref={formPagoRef} onSubmit={solicitarConfirmacion} noValidate className="scroll-mt-6 mt-8 p-5 border-2 border-blue-100 bg-blue-50/50 rounded-xl space-y-4">
             <h3 className="font-bold text-blue-900">Reportar Pago: {reciboAPagar.mes_anio}</h3>
-            {metodo ? (
-              <div className="p-3 bg-white rounded-lg border border-blue-100 text-xs text-slate-600 space-y-1">
-                <p>
-                  <strong>{metodo === 'Zelle' ? 'Datos para enviar por Zelle:' : 'Datos para transferir:'}</strong>
+            <div className="p-3 bg-white rounded-lg border border-blue-100 text-xs text-slate-600 space-y-1">
+              <p><strong>Datos para transferir:</strong></p>
+              {DATOS_TRANSFERENCIA.numeroCuenta ? (
+                <div className="space-y-2.5 pt-1">
+                  <DatoCopiable etiqueta="Banco" valor={DATOS_TRANSFERENCIA.banco} />
+                  <DatoCopiable etiqueta="Tipo de cuenta" valor={DATOS_TRANSFERENCIA.tipoCuenta} />
+                  <DatoCopiable etiqueta="Número de cuenta" valor={DATOS_TRANSFERENCIA.numeroCuenta} mono />
+                  <DatoCopiable etiqueta="RIF" valor={DATOS_TRANSFERENCIA.rif} />
+                  <DatoCopiable etiqueta="Titular" valor={DATOS_TRANSFERENCIA.titular} />
+                </div>
+              ) : (
+                <p className="pt-1 text-slate-500">
+                  Los datos bancarios aún no están configurados. Pídelos a la junta de condominio.
                 </p>
-                {metodo === 'Pago Móvil' && <p>{condoSeleccionado.datos_pago}</p>}
-                {/* TODO: reemplazar por los datos bancarios reales del condominio */}
-                {metodo === 'Transferencia' && (
-                  <div className="space-y-2.5 pt-1">
-                    <DatoCopiable etiqueta="Banco" valor="Banco Nacional de Crédito (0191)" />
-                    <DatoCopiable etiqueta="Tipo de cuenta" valor="Cuenta Corriente" />
-                    <DatoCopiable etiqueta="Número de cuenta" valor="0191-0000-00-0000000000" mono />
-                    <DatoCopiable etiqueta="RIF" valor="J-12345678-9" />
-                  </div>
-                )}
-                {/* TODO: reemplazar por el correo real de Zelle del condominio */}
-                {metodo === 'Zelle' && (
-                  <div className="space-y-2.5 pt-1">
-                    <DatoCopiable etiqueta="Correo Zelle" valor="condominio.losruisenores@gmail.com" />
-                    <DatoCopiable etiqueta="Titular" valor="Junta de Condominio Los Ruiseñores" />
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="p-3 bg-white rounded-lg border border-dashed border-slate-300 text-xs text-slate-500">
-                Escoge tu método de pago para ver los datos de la transferencia.
-              </div>
-            )}
+              )}
+            </div>
 
             <div>
               <label className="block text-xs font-semibold mb-1">
@@ -589,24 +577,11 @@ export default function Home() {
               )}
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold mb-1">Método utilizado</label>
-              <select 
-                className={`w-full p-2.5 border rounded-lg bg-white text-sm ${errorMetodo ? 'border-red-400' : ''}`}
-                value={metodo}
-                onChange={(e) => {
-                  setMetodo(e.target.value)
-                  if (errorMetodo) setErrorMetodo('')
-                }}
-              >
-                <option value="" disabled>— Escoge tu método de pago —</option>
-                <option value="Pago Móvil">Pago Móvil (Bs. {formatoMonto((Number(montoAbonoUsd) || 0) * condoSeleccionado.tasa_bcv)})</option>
-                <option value="Transferencia">Transferencia Nacional (Bs. {formatoMonto((Number(montoAbonoUsd) || 0) * condoSeleccionado.tasa_bcv)})</option>
-                <option value="Zelle">Zelle (${formatoMonto(Number(montoAbonoUsd) || 0)})</option>
-              </select>
-              {errorMetodo && (
-                <p className="mt-1 text-xs font-medium text-red-600">{errorMetodo}</p>
-              )}
+            <div className="p-3 bg-white rounded-lg border border-blue-100 text-xs text-slate-600">
+              <span className="font-semibold">Método de pago:</span> Transferencia bancaria
+              <span className="text-slate-500">
+                {' '}— Bs. {formatoMonto((Number(montoAbonoUsd) || 0) * Number(condoSeleccionado.tasa_bcv))}
+              </span>
             </div>
 
             <div>
@@ -693,7 +668,7 @@ export default function Home() {
 
               <div className="text-xs bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1 text-slate-600">
                 <p><span className="font-semibold">Monto:</span> ${formatoMonto(Number(montoAbonoUsd) || 0)}</p>
-                <p><span className="font-semibold">Método:</span> {metodo}</p>
+                <p><span className="font-semibold">Método:</span> Transferencia bancaria</p>
                 <p><span className="font-semibold">Referencia:</span> {referencia}</p>
               </div>
 
