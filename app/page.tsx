@@ -68,9 +68,13 @@ function DatoCopiable({
 export default function Home() {
   const [user, setUser] = useState<any>(null)
   const [cargandoAuth, setCargandoAuth] = useState(true)
+  const [cargandoInmueble, setCargandoInmueble] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [errorAuth, setErrorAuth] = useState('')
+  // Los campos de acceso empiezan bloqueados para que el navegador no los
+  // rellene con la contraseña guardada. Se habilitan al tocarlos.
+  const [camposAccesoListos, setCamposAccesoListos] = useState(false)
 
   const [condoSeleccionado, setCondoSeleccionado] = useState<any>(null)
   const [inmuebleUsuario, setInmuebleUsuario] = useState<any>(null)
@@ -133,6 +137,11 @@ export default function Home() {
         setInmuebleId('')
         setCondoSeleccionado(null)
         setRecibos([])
+        setCargandoInmueble(false)
+        setEmail('')
+        setPassword('')
+        setErrorAuth('')
+        setCamposAccesoListos(false)
       }
     })
 
@@ -141,17 +150,24 @@ export default function Home() {
 
   // 2. Cargar inmueble y condominio del propietario autenticado
   async function cargarDatosPropietario(userId: string) {
-    const { data: inmueble } = await supabase
-      .from('inmuebles')
-      .select('*, condominios (*)')
-      .eq('user_id', userId)
-      .maybeSingle()
+    setCargandoInmueble(true)
+    try {
+      const { data: inmueble } = await supabase
+        .from('inmuebles')
+        .select('*, condominios (*)')
+        .eq('user_id', userId)
+        .maybeSingle()
 
-    if (inmueble) {
-      setInmuebleUsuario(inmueble)
-      setInmuebleId(inmueble.id)
-      setCondoSeleccionado(inmueble.condominios)
-      seleccionarInmueble(inmueble.id)
+      if (inmueble) {
+        setInmuebleUsuario(inmueble)
+        setInmuebleId(inmueble.id)
+        setCondoSeleccionado(inmueble.condominios)
+        seleccionarInmueble(inmueble.id)
+      } else {
+        setInmuebleUsuario(null)
+      }
+    } finally {
+      setCargandoInmueble(false)
     }
   }
 
@@ -161,11 +177,19 @@ export default function Home() {
     const { error } = await supabase.auth.signInWithPassword({ email, password })
     if (error) {
       setErrorAuth('Correo o contraseña incorrectos.')
+    } else {
+      setPassword('')
     }
   }
 
   async function cerrarSesion() {
     await supabase.auth.signOut()
+    // Borrar las credenciales del formulario: no deben quedar a la vista
+    // ni en memoria después de salir.
+    setEmail('')
+    setPassword('')
+    setErrorAuth('')
+    setCamposAccesoListos(false)
     setMensaje('')
     setReciboAPagar(null)
     setAvisoPagoPara(null)
@@ -314,7 +338,7 @@ export default function Home() {
           {cargandoAuth ? (
             <p className="text-center text-sm text-slate-500 py-8">Cargando sesión...</p>
           ) : !user ? (
-            <form onSubmit={iniciarSesion} className="space-y-4 max-w-sm mx-auto py-4">
+            <form onSubmit={iniciarSesion} autoComplete="off" className="space-y-4 max-w-sm mx-auto py-4">
               <div className="text-center mb-4">
                 <h2 className="text-lg font-bold text-slate-900">Acceso de Propietarios</h2>
                 <p className="text-xs text-slate-500 mt-1">Ingresa con tu correo y contraseña</p>
@@ -329,6 +353,10 @@ export default function Home() {
                 <input
                   type="email"
                   required
+                  name="correo-vecino"
+                  autoComplete="off"
+                  readOnly={!camposAccesoListos}
+                  onFocus={() => setCamposAccesoListos(true)}
                   placeholder="propietario@correo.com"
                   className="w-full p-3 border border-slate-300 rounded-xl text-sm"
                   value={email}
@@ -340,6 +368,10 @@ export default function Home() {
                 <input
                   type="password"
                   required
+                  name="clave-vecino"
+                  autoComplete="new-password"
+                  readOnly={!camposAccesoListos}
+                  onFocus={() => setCamposAccesoListos(true)}
                   placeholder="••••••••"
                   className="w-full p-3 border border-slate-300 rounded-xl text-sm"
                   value={password}
@@ -353,6 +385,8 @@ export default function Home() {
                 Iniciar Sesión
               </button>
             </form>
+          ) : cargandoInmueble ? (
+            <p className="text-center text-sm text-slate-500 py-8">Cargando tus recibos...</p>
           ) : !inmuebleUsuario ? (
             <div className="text-center py-8 space-y-2">
               <p className="text-sm font-semibold text-slate-700">Tu cuenta aún no está vinculada a un inmueble.</p>

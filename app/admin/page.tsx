@@ -30,6 +30,9 @@ export default function AdminPanel() {
   const [passwordAcceso, setPasswordAcceso] = useState('')
   const [errorAcceso, setErrorAcceso] = useState('')
   const [nombreAdmin, setNombreAdmin] = useState<string | null>(null)
+  // Los campos de acceso empiezan bloqueados para que el navegador no los
+  // rellene con la contraseña guardada. Se habilitan al tocarlos.
+  const [camposAccesoListos, setCamposAccesoListos] = useState(false)
 
   async function verificarAcceso() {
     const { data: { session } } = await supabase.auth.getSession()
@@ -86,6 +89,7 @@ export default function AdminPanel() {
       return
     }
 
+    setPasswordAcceso('')
     setEstadoAcceso('cargando')
     await verificarAcceso()
   }
@@ -97,6 +101,7 @@ export default function AdminPanel() {
     setEmailAcceso('')
     setPasswordAcceso('')
     setErrorAcceso('')
+    setCamposAccesoListos(false)
   }
 
   async function cargarCondominios() {
@@ -308,6 +313,7 @@ export default function AdminPanel() {
       <main className="min-h-screen bg-slate-100 flex items-center justify-center p-6 text-slate-800">
         <form
           onSubmit={iniciarSesionAdmin}
+          autoComplete="off"
           className="w-full max-w-sm bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4"
         >
           <div>
@@ -320,6 +326,10 @@ export default function AdminPanel() {
             <input
               type="email"
               required
+              name="correo-admin"
+              autoComplete="off"
+              readOnly={!camposAccesoListos}
+              onFocus={() => setCamposAccesoListos(true)}
               className="w-full p-2.5 border rounded-lg text-sm bg-white text-slate-900"
               value={emailAcceso}
               onChange={(e) => setEmailAcceso(e.target.value)}
@@ -331,6 +341,10 @@ export default function AdminPanel() {
             <input
               type="password"
               required
+              name="clave-admin"
+              autoComplete="new-password"
+              readOnly={!camposAccesoListos}
+              onFocus={() => setCamposAccesoListos(true)}
               className="w-full p-2.5 border rounded-lg text-sm bg-white text-slate-900"
               value={passwordAcceso}
               onChange={(e) => setPasswordAcceso(e.target.value)}
