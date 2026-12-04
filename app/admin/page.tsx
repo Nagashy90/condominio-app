@@ -212,10 +212,16 @@ export default function AdminPanel() {
       const montoTotalUsd = Number(pago?.recibos?.monto_usd || 0)
       const abonadoPrevio = Number(pago?.recibos?.monto_abonado || 0)
       const tasa = Number(tasaBcv) || 1
+      // Si el pago guardó su propia tasa/monto en dólares, se usan esos
+      // valores. Así un cambio de tasa posterior no genera faltantes.
+      const montoUsdGuardado = Number(pago?.monto_usd)
+      const tasaPago = Number(pago?.tasa_bcv) || tasa
       const abonoUsd =
-        pago?.moneda === 'USD'
-          ? Number(pago?.monto_pagado || 0)
-          : Number(pago?.monto_pagado || 0) / tasa
+        Number.isFinite(montoUsdGuardado) && montoUsdGuardado > 0
+          ? montoUsdGuardado
+          : pago?.moneda === 'USD'
+            ? Number(pago?.monto_pagado || 0)
+            : Number(pago?.monto_pagado || 0) / tasaPago
 
       nuevoAbonado = Number(Math.min(montoTotalUsd, abonadoPrevio + abonoUsd).toFixed(2))
       nuevoEstadoRecibo = nuevoAbonado >= montoTotalUsd - 0.01 ? 'pagado' : 'pendiente'
@@ -553,6 +559,14 @@ export default function AdminPanel() {
                       <p className="text-sm font-semibold text-blue-600 mt-1">
                         Reportado: {p.moneda} {Number(p.monto_pagado).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </p>
+                      {Number(p.monto_usd) > 0 && (
+                        <p className="text-xs text-slate-500">
+                          Equivale a <strong>${Number(p.monto_usd).toFixed(2)}</strong>
+                          {Number(p.tasa_bcv) > 0 && (
+                            <> a Bs. {Number(p.tasa_bcv).toFixed(2)}</>
+                          )}
+                        </p>
+                      )}
                     </div>
                     <div className="flex gap-2">
                       <button 

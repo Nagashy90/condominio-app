@@ -389,18 +389,35 @@ export default function Home() {
     if (!reciboAPagar || !referencia) return
 
     const abono = Number(montoAbonoUsd)
-    const montoFinal = Number((abono * Number(condoSeleccionado.tasa_bcv)).toFixed(2))
-    const moneda = 'VES'
+    const tasaUsada = Number(condoSeleccionado.tasa_bcv)
+    const montoFinal = Number((abono * tasaUsada).toFixed(2))
 
-    setEnviando(true)
-    const { error } = await supabase.from('pagos').insert({
+    // Datos base del pago (compatibles con la tabla anterior).
+    const pagoBase = {
       recibo_id: reciboAPagar.id,
       metodo,
       referencia,
       monto_pagado: montoFinal,
-      moneda,
-      estado: 'pendiente'
+      moneda: 'VES',
+      estado: 'pendiente',
+    }
+
+    setEnviando(true)
+
+    // Se guarda también la tasa usada y el monto en dólares, para que la
+    // aprobación no dependa de la tasa del día en que el admin revise.
+    let { error } = await supabase.from('pagos').insert({
+      ...pagoBase,
+      monto_usd: Number(abono.toFixed(2)),
+      tasa_bcv: Number(tasaUsada.toFixed(4)),
     })
+
+    // Si la migración 05 todavía no se ejecutó, reportar sin esos campos.
+    if (error && /column .* does not exist/i.test(error.message)) {
+      const reintento = await supabase.from('pagos').insert(pagoBase)
+      error = reintento.error
+    }
+
     setEnviando(false)
 
     if (!error) {
