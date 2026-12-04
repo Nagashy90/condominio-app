@@ -18,6 +18,23 @@ const DATOS_TRANSFERENCIA = {
   titular: 'CONJ. RESD. SECTOR LOS RUISEÑORES',
 }
 
+// Copia texto al portapapeles con respaldo para navegadores antiguos
+async function copiarAlPortapapeles(texto: string) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(texto)
+    return
+  }
+
+  const ta = document.createElement('textarea')
+  ta.value = texto
+  ta.style.position = 'fixed'
+  ta.style.opacity = '0'
+  document.body.appendChild(ta)
+  ta.select()
+  document.execCommand('copy')
+  document.body.removeChild(ta)
+}
+
 // Fila de datos con botón para copiar al portapapeles
 function DatoCopiable({
   etiqueta,
@@ -32,18 +49,7 @@ function DatoCopiable({
 
   async function copiar() {
     try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(valor)
-      } else {
-        const ta = document.createElement('textarea')
-        ta.value = valor
-        ta.style.position = 'fixed'
-        ta.style.opacity = '0'
-        document.body.appendChild(ta)
-        ta.select()
-        document.execCommand('copy')
-        document.body.removeChild(ta)
-      }
+      await copiarAlPortapapeles(valor)
       setCopiado(true)
       setTimeout(() => setCopiado(false), 1800)
     } catch {
@@ -108,6 +114,7 @@ export default function Home() {
   const [enviando, setEnviando] = useState(false)
   const [errorMonto, setErrorMonto] = useState('')
   const [errorReferencia, setErrorReferencia] = useState('')
+  const [montoBsCopiado, setMontoBsCopiado] = useState(false)
 
   // Cambio de contraseña
   const [mostrarCambioClave, setMostrarCambioClave] = useState(false)
@@ -119,6 +126,9 @@ export default function Home() {
 
   const formPagoRef = useRef<HTMLFormElement>(null)
   const mensajeRef = useRef<HTMLDivElement>(null)
+  // Evita que un evento de sesión (por ejemplo al volver a la pestaña)
+  // recargue los datos y cierre el formulario de pago a medias.
+  const datosPropietarioCargados = useRef(false)
 
   const formatoMonto = (valor: number) =>
     new Intl.NumberFormat('es-VE', {
@@ -171,13 +181,17 @@ export default function Home() {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((evento, session) => {
       setUser(session?.user ?? null)
       if (session?.user) {
-        // No recargar los recibos en cada evento de sesión (por ejemplo,
-        // al cambiar la contraseña): eso hacía parpadear la tarjeta y
-        // borraba el mensaje de confirmación.
-        if (evento === 'SIGNED_IN' || evento === 'INITIAL_SESSION') {
+        // No recargar los recibos en cada evento de sesión: al volver a
+        // la pestaña Supabase puede emitir SIGNED_IN y eso cerraba el
+        // formulario de pago que el propietario estaba llenando.
+        if (
+          !datosPropietarioCargados.current &&
+          (evento === 'SIGNED_IN' || evento === 'INITIAL_SESSION')
+        ) {
           cargarDatosPropietario(session.user.id)
         }
       } else {
+        datosPropietarioCargados.current = false
         setInmueblesUsuario([])
         setInmuebleUsuario(null)
         setInmuebleId('')
@@ -223,6 +237,7 @@ export default function Home() {
         String(a.identificador).localeCompare(String(b.identificador), 'es', { numeric: true })
       )
       setInmueblesUsuario(lista)
+      datosPropietarioCargados.current = true
 
       if (lista.length > 0) {
         elegirInmueble(lista[0])
@@ -286,6 +301,7 @@ export default function Home() {
     setRepetirClave('')
     setErrorClave('')
     setClaveActualizada(false)
+    datosPropietarioCargados.current = false
     setInmueblesUsuario([])
     setInmuebleUsuario(null)
     setInmuebleId('')
@@ -449,6 +465,29 @@ export default function Home() {
       seleccionarInmueble(inmuebleId) // Recargar recibos
     } else {
       setMensaje('Hubo un error al reportar el pago.')
+    }
+  }
+
+  // Monto en bolívares que el propietario debe transferir.
+  const montoBsPago =
+    (Number(montoAbonoUsd) || 0) * Number(condoSeleccionado?.tasa_bcv || 0)
+  const montoBsPagoTexto = formatoMonto(montoBsPago)
+  // Para copiar se usa sin separador de miles (9343,00) y así se puede
+  // pegar directamente en el banco.
+  const montoBsPagoParaCopiar = new Intl.NumberFormat('es-VE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+    useGrouping: false,
+  }).format(montoBsPago)
+
+  async function copiarMontoBs() {
+    try {
+      await copiarAlPortapapeles(montoBsPagoParaCopiar)
+      setMontoBsCopiado(true)
+      setTimeout(() => setMontoBsCopiado(false), 1800)
+    } catch {
+      // Si el navegador bloquea el portapapeles, el propietario puede
+      // seleccionar el monto a mano.
     }
   }
 
@@ -772,11 +811,27 @@ export default function Home() {
             </div>
 
             <div className="p-3 bg-white rounded-lg border border-blue-100 text-xs text-slate-600">
-              <span className="font-semibold">Método de pago:</span> Transferencia bancaria
-              <span className="text-slate-500">
-                {' '}— Bs. {formatoMonto((Number(montoAbonoUsd) || 0) * Number(condoSeleccionado.tasa_bcv))}
-              </span>
-              <p className="flex items-start gap-1.5 mt-1 text-[11px] text-slate-500">
+              <p>
+                <span className="font-semibold">Método de pago:</span> Transferencia bancaria
+              </p>
+              <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                <span>
+                  Monto en bolívares: <strong className="text-slate-800">Bs. {montoBsPagoTexto}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={copiarMontoBs}
+                  title="Copia el monto listo para pegar en el banco"
+                  className={`shrink-0 text-[11px] font-semibold px-2.5 py-1.5 rounded-md border transition ${
+                    montoBsCopiado
+                      ? 'bg-green-50 border-green-200 text-green-700'
+                      : 'bg-white border-slate-200 text-blue-700 hover:bg-blue-50'
+                  }`}
+                >
+                  {montoBsCopiado ? '✓ Copiado' : 'Copiar monto'}
+                </button>
+              </div>
+              <p className="flex items-start gap-1.5 mt-1.5 text-[11px] text-slate-500">
                 <span aria-hidden="true" className="shrink-0 font-bold text-blue-600">i</span>
                 Monto en bolívares calculado a la tasa del día
               </p>
