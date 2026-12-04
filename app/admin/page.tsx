@@ -663,26 +663,31 @@ export default function AdminPanel() {
   }
 
   async function gestionarPago(pagoId: string, reciboId: string, accion: 'aprobado' | 'rechazado', motivo?: string) {
-    const motivoRechazo =
-      accion === 'rechazado'
-        ? (motivo?.trim() || 'Pago rechazado por la administración.')
-        : null
+    if (accion === 'rechazado') {
+      const motivoRechazo = motivo?.trim() || 'Pago rechazado por la administración.'
+      await supabase.from('pagos').update({ estado: 'rechazado' }).eq('id', pagoId)
+      await supabase
+        .from('recibos')
+        .update({ estado: 'pendiente', motivo_rechazo: motivoRechazo })
+        .eq('id', reciboId)
+      setMensaje('Pago rechazado correctamente.')
+      cargarPagosPendientes(condoId)
+      return
+    }
 
-    await supabase.from('pagos').update({ estado: accion }).eq('id', pagoId)
+    // Al aprobar, la base reparte el monto entre todas las deudas del
+    // apartamento (de la más antigua a la más nueva). Lo que sobre queda
+    // como saldo a favor del inmueble.
+    const { data, error } = await supabase.rpc('aprobar_pago', { p_pago_id: pagoId })
 
-    let nuevoEstadoRecibo = 'pendiente'
-    let nuevoAbonado: number | undefined
-
-    if (accion === 'aprobado') {
+    if (error && /function .* does not exist|could not find/i.test(error.message)) {
+      // Compatibilidad si la migración 10 todavía no se ejecutó.
       const pago = pagosPendientes.find(p => p.id === pagoId)
-      // El total a cubrir incluye los intereses de mora acumulados.
       const montoTotalUsd =
         Number(pago?.recibos?.monto_usd || 0) +
         Number(pago?.recibos?.interes_moratorio || 0)
       const abonadoPrevio = Number(pago?.recibos?.monto_abonado || 0)
       const tasa = Number(tasaBcv) || 1
-      // Si el pago guardó su propia tasa/monto en dólares, se usan esos
-      // valores. Así un cambio de tasa posterior no genera faltantes.
       const montoUsdGuardado = Number(pago?.monto_usd)
       const tasaPago = Number(pago?.tasa_bcv) || tasa
       const abonoUsd =
@@ -692,20 +697,38 @@ export default function AdminPanel() {
             ? Number(pago?.monto_pagado || 0)
             : Number(pago?.monto_pagado || 0) / tasaPago
 
-      nuevoAbonado = Number(Math.min(montoTotalUsd, abonadoPrevio + abonoUsd).toFixed(2))
-      nuevoEstadoRecibo = nuevoAbonado >= montoTotalUsd - 0.01 ? 'pagado' : 'pendiente'
+      const nuevoAbonado = Number(
+        Math.min(montoTotalUsd, abonadoPrevio + abonoUsd).toFixed(2)
+      )
+      await supabase.from('pagos').update({ estado: 'aprobado' }).eq('id', pagoId)
+      await supabase
+        .from('recibos')
+        .update({
+          estado: nuevoAbonado >= montoTotalUsd - 0.01 ? 'pagado' : 'pendiente',
+          motivo_rechazo: null,
+          monto_abonado: nuevoAbonado,
+        })
+        .eq('id', reciboId)
+      setMensaje('Pago aprobado correctamente.')
+      cargarPagosPendientes(condoId)
+      return
     }
 
-    await supabase
-      .from('recibos')
-      .update({
-        estado: nuevoEstadoRecibo,
-        motivo_rechazo: motivoRechazo,
-        ...(nuevoAbonado !== undefined ? { monto_abonado: nuevoAbonado } : {}),
+    if (error) {
+      setToast({
+        id: Date.now(),
+        tipo: 'error',
+        texto: `No se pudo aprobar el pago: ${error.message}`,
       })
-      .eq('id', reciboId)
+      return
+    }
 
-    setMensaje(`Pago ${accion} correctamente.`)
+    const saldoFavor = Number((data as { saldo_favor?: number } | null)?.saldo_favor || 0)
+    setMensaje(
+      saldoFavor > 0
+        ? `Pago aprobado. El apartamento quedó con un saldo a favor de $${saldoFavor.toFixed(2)}.`
+        : 'Pago aprobado correctamente.'
+    )
     cargarPagosPendientes(condoId)
   }
 
@@ -801,6 +824,9 @@ export default function AdminPanel() {
       })
       return
     }
+
+    // Si el apartamento tiene saldo a favor, se aplica al recibo nuevo.
+    await supabase.rpc('aplicar_saldo_favor', { p_inmueble: inmuebleRecibo })
 
     setToast({
       id: Date.now(),

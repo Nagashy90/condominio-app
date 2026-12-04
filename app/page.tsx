@@ -116,6 +116,7 @@ export default function Home() {
   const [montoAbonoUsd, setMontoAbonoUsd] = useState('')
   const [mensaje, setMensaje] = useState('')
   const [mostrarConfirmacion, setMostrarConfirmacion] = useState(false)
+  const [pagoTotal, setPagoTotal] = useState(false)
   const [enviando, setEnviando] = useState(false)
   const [errorMonto, setErrorMonto] = useState('')
   const [errorReferencia, setErrorReferencia] = useState('')
@@ -266,6 +267,7 @@ export default function Home() {
     setReciboAPagar(null)
     setAvisoPagoPara(null)
     setMostrarConfirmacion(false)
+    setPagoTotal(false)
     setReferencia('')
     setMontoAbonoUsd('')
     setMensaje('')
@@ -389,12 +391,6 @@ export default function Home() {
     e.preventDefault()
     if (!reciboAPagar) return
 
-    const restanteUsd = Math.max(
-      0,
-      Number(reciboAPagar.monto_usd) +
-        Number(reciboAPagar.interes_moratorio || 0) -
-        Number(reciboAPagar.monto_abonado || 0)
-    )
     const abono = Number(montoAbonoUsd)
 
     setErrorMonto('')
@@ -405,11 +401,6 @@ export default function Home() {
       return
     }
 
-    if (abono > restanteUsd + 0.01) {
-      setErrorMonto(`El monto no puede superar el saldo pendiente: $${formatoMonto(restanteUsd)}.`)
-      return
-    }
-
     if (!referencia.trim()) {
       setErrorReferencia('Ingresa el número de referencia del pago.')
       return
@@ -417,6 +408,38 @@ export default function Home() {
 
     setMensaje('')
     setMostrarConfirmacion(true)
+  }
+
+  // Abre el pago de TODAS las deudas del apartamento
+  function iniciarPagoTotal() {
+    const pendientes = recibos.filter((r) => r.estado === 'pendiente')
+    if (pendientes.length === 0) return
+
+    const ordenados = pendientes.slice().sort((a, b) => {
+      const fa = a.fecha_vencimiento || '9999-12-31'
+      const fb = b.fecha_vencimiento || '9999-12-31'
+      if (fa !== fb) return fa < fb ? -1 : 1
+      return String(a.created_at || '').localeCompare(String(b.created_at || ''))
+    })
+
+    const total = pendientes.reduce(
+      (acc, r) =>
+        acc +
+        Math.max(
+          0,
+          Number(r.monto_usd || 0) +
+            Number(r.interes_moratorio || 0) -
+            Number(r.monto_abonado || 0)
+        ),
+      0
+    )
+
+    setReciboAPagar(ordenados[0])
+    setMontoAbonoUsd(total.toFixed(2))
+    setPagoTotal(true)
+    setMensaje('')
+    setErrorMonto('')
+    setErrorReferencia('')
   }
 
   // El propietario acepta el aviso de fecha límite y pasa al formulario
@@ -431,6 +454,7 @@ export default function Home() {
         Number(recibo.monto_abonado || 0)
     )
     setReciboAPagar(recibo)
+    setPagoTotal(false)
     setMontoAbonoUsd(restante.toFixed(2))
     setMensaje('')
     setErrorMonto('')
@@ -479,6 +503,7 @@ export default function Home() {
       // de datos (supabase/01_seguridad.sql), no el navegador.
       setMensaje('¡Pago reportado con éxito! La junta de condominio lo verificará pronto.')
       setReciboAPagar(null)
+      setPagoTotal(false)
       setReferencia('')
       seleccionarInmueble(inmuebleId) // Recargar recibos
     } else {
@@ -719,8 +744,22 @@ export default function Home() {
                       <span aria-hidden="true" className="shrink-0 font-bold text-blue-600">i</span>
                       Monto en bolívares calculado a la tasa del día
                     </p>
+                    {Number(inmuebleUsuario?.saldo_favor || 0) > 0 && (
+                      <p className="mt-1.5 text-xs font-semibold text-emerald-700">
+                        Saldo a favor: ${formatoMonto(Number(inmuebleUsuario.saldo_favor))}
+                      </p>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+                    {totalPendienteUsd > 0 && (
+                      <button
+                        type="button"
+                        onClick={iniciarPagoTotal}
+                        className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition"
+                      >
+                        Pagar todas mis deudas (${formatoMonto(totalPendienteUsd)})
+                      </button>
+                    )}
                     {mesesRevision.length > 0 && (
                       <span className="text-xs font-semibold bg-amber-100 text-amber-800 px-3 py-1.5 rounded-lg text-left">
                         En revisión: {mesesRevision.join(', ')}
@@ -846,7 +885,11 @@ export default function Home() {
         {/* Modal / Formulario de Reporte de Pago */}
         {reciboAPagar && (
           <form ref={formPagoRef} onSubmit={solicitarConfirmacion} noValidate className="scroll-mt-6 mt-8 p-5 border-2 border-blue-100 bg-blue-50/50 rounded-xl space-y-4">
-            <h3 className="font-bold text-blue-900">Reportar Pago: {reciboAPagar.mes_anio}</h3>
+            <h3 className="font-bold text-blue-900">
+              {pagoTotal
+                ? 'Pagar todas mis deudas'
+                : `Reportar Pago: ${reciboAPagar.mes_anio}`}
+            </h3>
             <div className="p-3 bg-white rounded-lg border border-blue-100 text-xs text-slate-600 space-y-1">
               <p><strong>Datos para transferir:</strong></p>
               {DATOS_TRANSFERENCIA.numeroCuenta ? (
@@ -864,26 +907,52 @@ export default function Home() {
               )}
             </div>
 
-            {Number(reciboAPagar.interes_moratorio || 0) > 0 && (
-              <div className="p-3 bg-white rounded-lg border border-rose-100 text-xs text-slate-600 space-y-0.5">
+            {pagoTotal ? (
+              <div className="p-3 bg-white rounded-lg border border-blue-100 text-xs text-slate-600 space-y-0.5">
+                <p>Estás pagando todas las deudas pendientes de este apartamento.</p>
                 <p>
-                  Capital: <strong>${formatoMonto(Number(reciboAPagar.monto_usd))}</strong>
-                </p>
-                <p className="text-rose-700">
-                  Intereses de mora (1% mensual):{' '}
-                  <strong>${formatoMonto(Number(reciboAPagar.interes_moratorio))}</strong>
-                </p>
-                <p>
-                  Total a pagar:{' '}
+                  Total de tus deudas:{' '}
                   <strong>
                     ${formatoMonto(
-                      Number(reciboAPagar.monto_usd) +
-                        Number(reciboAPagar.interes_moratorio || 0) -
-                        Number(reciboAPagar.monto_abonado || 0)
+                      recibos
+                        .filter((x) => x.estado === 'pendiente')
+                        .reduce(
+                          (acc, x) =>
+                            acc +
+                            Math.max(
+                              0,
+                              Number(x.monto_usd || 0) +
+                                Number(x.interes_moratorio || 0) -
+                                Number(x.monto_abonado || 0)
+                            ),
+                          0
+                        )
                     )}
                   </strong>
                 </p>
               </div>
+            ) : (
+              Number(reciboAPagar.interes_moratorio || 0) > 0 && (
+                <div className="p-3 bg-white rounded-lg border border-rose-100 text-xs text-slate-600 space-y-0.5">
+                  <p>
+                    Capital: <strong>${formatoMonto(Number(reciboAPagar.monto_usd))}</strong>
+                  </p>
+                  <p className="text-rose-700">
+                    Intereses de mora (1% mensual):{' '}
+                    <strong>${formatoMonto(Number(reciboAPagar.interes_moratorio))}</strong>
+                  </p>
+                  <p>
+                    Total a pagar:{' '}
+                    <strong>
+                      ${formatoMonto(
+                        Number(reciboAPagar.monto_usd) +
+                          Number(reciboAPagar.interes_moratorio || 0) -
+                          Number(reciboAPagar.monto_abonado || 0)
+                      )}
+                    </strong>
+                  </p>
+                </div>
+              )
             )}
 
             <div>
@@ -894,12 +963,6 @@ export default function Home() {
                 type="number"
                 step="0.01"
                 min="0.01"
-                max={Math.max(
-                  0,
-                  Number(reciboAPagar.monto_usd) +
-                    Number(reciboAPagar.interes_moratorio || 0) -
-                    Number(reciboAPagar.monto_abonado || 0)
-                )}
                 className={`w-full p-2.5 border rounded-lg bg-white text-sm ${errorMonto ? 'border-red-400' : ''}`}
                 value={montoAbonoUsd}
                 onChange={(e) => {
@@ -910,6 +973,9 @@ export default function Home() {
               {errorMonto && (
                 <p className="mt-1 text-xs font-medium text-red-600">{errorMonto}</p>
               )}
+              <p className="mt-1 text-[11px] text-slate-500">
+                Si pagas de más, el excedente queda como saldo a favor del apartamento.
+              </p>
             </div>
 
             <div className="p-3 bg-white rounded-lg border border-blue-100 text-xs text-slate-600">
@@ -960,7 +1026,14 @@ export default function Home() {
               <button type="submit" className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2.5 rounded-lg text-sm font-semibold">
                 Enviar Comprobante
               </button>
-              <button type="button" onClick={() => setReciboAPagar(null)} className="px-4 py-2.5 border rounded-lg text-sm text-slate-600 hover:bg-slate-100">
+              <button
+                type="button"
+                onClick={() => {
+                  setReciboAPagar(null)
+                  setPagoTotal(false)
+                }}
+                className="px-4 py-2.5 border rounded-lg text-sm text-slate-600 hover:bg-slate-100"
+              >
                 Cancelar
               </button>
             </div>
