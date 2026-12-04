@@ -152,10 +152,22 @@ export default function AdminPanel() {
   async function actualizarTasa(e: React.FormEvent) {
     e.preventDefault()
     if (!condoId || !tasaBcv) return
-    const { error } = await supabase
+    let { error } = await supabase
       .from('condominios')
-      .update({ tasa_bcv: Number(tasaBcv) })
+      .update({
+        tasa_bcv: Number(tasaBcv),
+        tasa_actualizada_en: new Date().toISOString(),
+      })
       .eq('id', condoId)
+
+    // Si la migración 06 todavía no se ejecutó, actualizar al menos la tasa.
+    if (error && /column .* does not exist/i.test(error.message)) {
+      const reintento = await supabase
+        .from('condominios')
+        .update({ tasa_bcv: Number(tasaBcv) })
+        .eq('id', condoId)
+      error = reintento.error
+    }
 
     if (!error) {
       const tasaFormateada = Number(tasaBcv).toFixed(2)

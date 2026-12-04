@@ -57,10 +57,22 @@ export async function POST(request: Request) {
     // Se usa el token del administrador: RLS decide si puede
     // actualizar ese condominio o no.
     const cliente = crearClienteConToken(token)
-    const { error } = await cliente
+    let { error } = await cliente
       .from('condominios')
-      .update({ tasa_bcv: info.tasa })
+      .update({
+        tasa_bcv: info.tasa,
+        tasa_actualizada_en: new Date().toISOString(),
+      })
       .eq('id', condominioId)
+
+    // Si la migración 06 todavía no se ejecutó, actualizar al menos la tasa.
+    if (error && /column .* does not exist/i.test(error.message)) {
+      const reintento = await cliente
+        .from('condominios')
+        .update({ tasa_bcv: info.tasa })
+        .eq('id', condominioId)
+      error = reintento.error
+    }
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 })

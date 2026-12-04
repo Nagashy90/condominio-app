@@ -126,6 +126,14 @@ export default function Home() {
       maximumFractionDigits: 2,
     }).format(valor)
 
+  // Fecha y hora en que se actualizó la tasa BCV que se está usando
+  const formatoFechaHora = (valor?: string | null) => {
+    if (!valor) return null
+    const fecha = new Date(valor)
+    if (Number.isNaN(fecha.getTime())) return null
+    return fecha.toLocaleString('es-VE', { dateStyle: 'short', timeStyle: 'short' })
+  }
+
   // Al abrir el formulario de pago, llevar al usuario directo a él
   useEffect(() => {
     if (reciboAPagar) {
@@ -558,8 +566,15 @@ export default function Home() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
                   {condoSeleccionado && (
-                    <span className="text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 px-3 py-1 rounded-full">
-                      Tasa BCV: Bs. {formatoMonto(Number(condoSeleccionado.tasa_bcv))}
+                    <span className="flex flex-col leading-tight text-xs bg-emerald-50 text-emerald-800 border border-emerald-200 px-3 py-1.5 rounded-xl">
+                      <span className="font-semibold">
+                        Tasa BCV: Bs. {formatoMonto(Number(condoSeleccionado.tasa_bcv))}
+                      </span>
+                      <span className="text-[10px] font-medium text-emerald-700 mt-0.5">
+                        {formatoFechaHora(condoSeleccionado.tasa_actualizada_en)
+                          ? `Actualizada: ${formatoFechaHora(condoSeleccionado.tasa_actualizada_en)}`
+                          : 'Fecha de actualización no registrada'}
+                      </span>
                     </span>
                   )}
                   <button
@@ -611,8 +626,11 @@ export default function Home() {
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-                    <span className="text-xs font-medium bg-white/80 text-slate-700 border border-slate-200 px-3 py-1.5 rounded-full">
-                      Calculado a: <strong>Bs. {formatoMonto(Number(condoSeleccionado.tasa_bcv))}</strong> ({new Date().toLocaleString('es-VE', { dateStyle: 'short', timeStyle: 'short' })})
+                    <span
+                      className="text-xs font-medium bg-white/80 text-slate-700 border border-slate-200 px-3 py-1.5 rounded-full"
+                      title="El saldo en bolívares usa la tasa BCV que aparece arriba."
+                    >
+                      Calculado a la tasa del día
                     </span>
                     {mesesRevision.length > 0 && (
                       <span className="text-xs font-semibold bg-amber-100 text-amber-800 px-3 py-1.5 rounded-lg text-left">
