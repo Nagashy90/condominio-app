@@ -18,6 +18,14 @@ const DATOS_TRANSFERENCIA = {
   titular: 'CONJ. RESD. SECTOR LOS RUISEÑORES',
 }
 
+// Los archivos de Word no se pueden ver dentro del navegador: se descargan.
+function esArchivoWord(nombre?: string | null, tipo?: string | null) {
+  return (
+    /\.docx?$/i.test(String(nombre || '')) ||
+    /word|msword|officedocument/i.test(String(tipo || ''))
+  )
+}
+
 // Copia texto al portapapeles con respaldo para navegadores antiguos
 async function copiarAlPortapapeles(texto: string) {
   if (navigator.clipboard?.writeText) {
@@ -769,7 +777,9 @@ export default function Home() {
                         onClick={() => abrirReciboDetalle(r.detalle_path)}
                         className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition"
                       >
-                        Ver recibo detallado
+                        {esArchivoWord(r.detalle_nombre, r.detalle_tipo)
+                          ? 'Descargar recibo detallado'
+                          : 'Ver recibo detallado'}
                       </button>
                     )}
                     {r.estado === 'pendiente' && (

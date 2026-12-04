@@ -359,17 +359,19 @@ export default function AdminPanel() {
 
   // Sube el recibo detallado y guarda su ruta en el recibo
   async function subirDetalle(reciboId: string, archivo: File) {
-    const tiposPermitidos = ['application/pdf', 'image/jpeg', 'image/png']
-    const tipo = archivo.type || 'application/pdf'
+    const extension = archivo.name.split('.').pop()?.toLowerCase() || ''
+    const extensionesPermitidas = ['pdf', 'doc', 'docx', 'jpg', 'jpeg', 'png']
 
-    if (!tiposPermitidos.includes(tipo)) {
+    if (!extensionesPermitidas.includes(extension)) {
       setToast({
         id: Date.now(),
         tipo: 'error',
-        texto: 'El recibo detallado debe ser un PDF, JPG o PNG.',
+        texto: 'El recibo detallado debe ser PDF, Word (DOC/DOCX), JPG o PNG.',
       })
       return false
     }
+
+    const tipo = archivo.type || 'application/octet-stream'
 
     if (archivo.size > 10 * 1024 * 1024) {
       setToast({
@@ -889,7 +891,7 @@ export default function AdminPanel() {
                 <input
                   ref={archivoNuevoReciboRef}
                   type="file"
-                  accept=".pdf,image/jpeg,image/png"
+                  accept=".pdf,.doc,.docx,image/jpeg,image/png"
                   onChange={(e) => {
                     setArchivoNuevoRecibo(e.target.files?.[0] || null)
                     if (errorRecibo.campo === 'archivo') {
@@ -901,8 +903,12 @@ export default function AdminPanel() {
                   }`}
                 />
                 <p className="mt-1 text-[11px] text-slate-500">
-                  PDF, JPG o PNG de hasta 10 MB. Se adjunta al recibo y el propietario
-                  puede verlo desde su portal.
+                  PDF, Word (DOC/DOCX), JPG o PNG de hasta 10 MB. El propietario
+                  podrá abrirlo o descargarlo desde su portal.
+                </p>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Recomendado: PDF. Se ve en cualquier teléfono o computadora sin
+                  necesidad de Word.
                 </p>
                 {errorRecibo.campo === 'archivo' && (
                   <p className="mt-1 text-xs font-medium text-red-600">{errorRecibo.texto}</p>
