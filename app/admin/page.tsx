@@ -34,6 +34,20 @@ export default function AdminPanel() {
   // rellene con la contraseña guardada. Se habilitan al tocarlos.
   const [camposAccesoListos, setCamposAccesoListos] = useState(false)
 
+  // Fecha oficial que publica el BCV para la tasa del condominio elegido.
+  const condoTasa = condominios.find((c) => c.id === condoId)
+  const fechaOficialTasa = condoTasa?.tasa_fecha_bcv
+    ? new Date(condoTasa.tasa_fecha_bcv)
+    : null
+  const fechaOficialTasaTexto =
+    fechaOficialTasa && !Number.isNaN(fechaOficialTasa.getTime())
+      ? fechaOficialTasa.toLocaleDateString('es-VE', {
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+        })
+      : null
+
   async function verificarAcceso() {
     const { data: { session } } = await supabase.auth.getSession()
     if (!session) {
@@ -197,8 +211,19 @@ export default function AdminPanel() {
       const data = await res.json()
       if (res.ok && data?.tasa) {
         const tasaFormateada = Number(data.tasa).toFixed(2)
+        const fechaOficial = data?.fechaActualizacion
+          ? new Date(data.fechaActualizacion)
+          : null
+        const fechaTexto =
+          fechaOficial && !Number.isNaN(fechaOficial.getTime())
+            ? ` — tasa oficial del ${fechaOficial.toLocaleDateString('es-VE', {
+                day: '2-digit',
+                month: '2-digit',
+                year: 'numeric',
+              })}`
+            : ''
         setTasaBcv(tasaFormateada)
-        setMensaje(`Tasa BCV sincronizada automáticamente: Bs. ${tasaFormateada}`)
+        setMensaje(`Tasa BCV sincronizada automáticamente: Bs. ${tasaFormateada}${fechaTexto}`)
         cargarCondominios()
       } else {
         setMensaje(data?.error || 'No se pudo sincronizar la tasa con el BCV.')
@@ -471,6 +496,11 @@ export default function AdminPanel() {
                   value={tasaBcv}
                   onChange={(e) => setTasaBcv(e.target.value)}
                 />
+                {fechaOficialTasaTexto && (
+                  <p className="mt-1 text-xs text-slate-500">
+                    Tasa oficial del BCV del {fechaOficialTasaTexto}
+                  </p>
+                )}
               </div>
               <div className="flex flex-col sm:flex-row gap-2">
                 <button type="submit" className="flex-1 bg-slate-900 hover:bg-slate-800 text-white py-2.5 rounded-lg text-sm font-semibold">
