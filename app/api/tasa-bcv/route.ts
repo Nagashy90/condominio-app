@@ -56,13 +56,23 @@ export async function POST(request: Request) {
 
     // Se usa el token del administrador: RLS decide si puede
     // actualizar ese condominio o no.
+    const cambios: Record<string, unknown> = {
+      tasa_bcv: info.tasa,
+      tasa_actualizada_en: new Date().toISOString(),
+    }
+
+    // Fecha oficial que publica el BCV (día de vigencia de la tasa).
+    if (info.fechaActualizacion) {
+      const fechaOficial = new Date(info.fechaActualizacion)
+      if (!Number.isNaN(fechaOficial.getTime())) {
+        cambios.tasa_fecha_bcv = fechaOficial.toISOString()
+      }
+    }
+
     const cliente = crearClienteConToken(token)
     let { error } = await cliente
       .from('condominios')
-      .update({
-        tasa_bcv: info.tasa,
-        tasa_actualizada_en: new Date().toISOString(),
-      })
+      .update(cambios)
       .eq('id', condominioId)
 
     // Si la migración 06 todavía no se ejecutó, actualizar al menos la tasa.

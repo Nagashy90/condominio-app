@@ -157,6 +157,8 @@ export default function AdminPanel() {
       .update({
         tasa_bcv: Number(tasaBcv),
         tasa_actualizada_en: new Date().toISOString(),
+        // Al cargarla a mano, el administrador asume que es la del día.
+        tasa_fecha_bcv: new Date().toISOString(),
       })
       .eq('id', condoId)
 
