@@ -484,15 +484,24 @@ export default function Home() {
 
     // Se guarda también la tasa usada y el monto en dólares, para que la
     // aprobación no dependa de la tasa del día en que el admin revise.
-    let { error } = await supabase.from('pagos').insert({
-      ...pagoBase,
-      monto_usd: Number(abono.toFixed(2)),
-      tasa_bcv: Number(tasaUsada.toFixed(4)),
-    })
+    let { data: nuevoPago, error } = await supabase
+      .from('pagos')
+      .insert({
+        ...pagoBase,
+        monto_usd: Number(abono.toFixed(2)),
+        tasa_bcv: Number(tasaUsada.toFixed(4)),
+      })
+      .select('id')
+      .single()
 
     // Si la migración 05 todavía no se ejecutó, reportar sin esos campos.
     if (error && /column .* does not exist/i.test(error.message)) {
-      const reintento = await supabase.from('pagos').insert(pagoBase)
+      const reintento = await supabase
+        .from('pagos')
+        .insert(pagoBase)
+        .select('id')
+        .single()
+      nuevoPago = reintento.data
       error = reintento.error
     }
 
@@ -501,7 +510,19 @@ export default function Home() {
     if (!error) {
       // El cambio del recibo a 'en_revision' lo hace un gatillo en la base
       // de datos (supabase/01_seguridad.sql), no el navegador.
-      setMensaje('¡Pago reportado con éxito! La junta de condominio lo verificará pronto.')
+      const eraPagoTotal = pagoTotal
+      if (eraPagoTotal && nuevoPago?.id) {
+        // Marcar también en revisión las demás deudas que este monto cubre.
+        await supabase.rpc('marcar_pago_en_revision', {
+          p_pago_id: nuevoPago.id,
+        })
+      }
+
+      setMensaje(
+        eraPagoTotal
+          ? '¡Pago reportado con éxito! Se aplicará a todas tus deudas. Si pagaste de más, el excedente quedará como saldo a favor al aprobarse.'
+          : '¡Pago reportado con éxito! La junta de condominio lo verificará pronto.'
+      )
       setReciboAPagar(null)
       setPagoTotal(false)
       setReferencia('')

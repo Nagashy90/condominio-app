@@ -666,10 +666,24 @@ export default function AdminPanel() {
     if (accion === 'rechazado') {
       const motivoRechazo = motivo?.trim() || 'Pago rechazado por la administración.'
       await supabase.from('pagos').update({ estado: 'rechazado' }).eq('id', pagoId)
+
+      // Devolver a pendiente las deudas que el pago había marcado en revisión.
+      const { error: errorRevertir } = await supabase.rpc('revertir_pago_en_revision', {
+        p_pago_id: pagoId,
+      })
+
+      if (errorRevertir) {
+        await supabase
+          .from('recibos')
+          .update({ estado: 'pendiente' })
+          .eq('id', reciboId)
+      }
+
       await supabase
         .from('recibos')
-        .update({ estado: 'pendiente', motivo_rechazo: motivoRechazo })
+        .update({ motivo_rechazo: motivoRechazo })
         .eq('id', reciboId)
+
       setMensaje('Pago rechazado correctamente.')
       cargarPagosPendientes(condoId)
       return
