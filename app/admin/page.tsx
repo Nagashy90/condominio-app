@@ -576,7 +576,7 @@ export default function AdminPanel() {
       .select(`
         *,
         recibos (
-          id, mes_anio, monto_usd, monto_abonado, interes_moratorio,
+          *,
           inmuebles ( id, identificador, propietario_nombre, condominio_id )
         )
       `)
