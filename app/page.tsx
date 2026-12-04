@@ -109,6 +109,13 @@ export default function Home() {
   const [errorMonto, setErrorMonto] = useState('')
   const [errorReferencia, setErrorReferencia] = useState('')
 
+  // Cambio de contraseña
+  const [mostrarCambioClave, setMostrarCambioClave] = useState(false)
+  const [nuevaClave, setNuevaClave] = useState('')
+  const [repetirClave, setRepetirClave] = useState('')
+  const [errorClave, setErrorClave] = useState('')
+  const [guardandoClave, setGuardandoClave] = useState(false)
+
   const formPagoRef = useRef<HTMLFormElement>(null)
   const mensajeRef = useRef<HTMLDivElement>(null)
 
@@ -248,11 +255,64 @@ export default function Home() {
     setMostrarConfirmacion(false)
     setErrorMonto('')
     setErrorReferencia('')
+    setMostrarCambioClave(false)
+    setNuevaClave('')
+    setRepetirClave('')
+    setErrorClave('')
     setInmueblesUsuario([])
     setInmuebleUsuario(null)
     setInmuebleId('')
     setCondoSeleccionado(null)
     setRecibos([])
+  }
+
+  // Abre el formulario de cambio de contraseña
+  function abrirCambioClave() {
+    setNuevaClave('')
+    setRepetirClave('')
+    setErrorClave('')
+    setMostrarCambioClave(true)
+  }
+
+  function cerrarCambioClave() {
+    setMostrarCambioClave(false)
+    setNuevaClave('')
+    setRepetirClave('')
+    setErrorClave('')
+  }
+
+  // Cambia la contraseña del usuario con la sesión actual
+  async function cambiarClave(e: React.FormEvent) {
+    e.preventDefault()
+    setErrorClave('')
+
+    if (nuevaClave.length < 6) {
+      setErrorClave('La contraseña debe tener al menos 6 caracteres.')
+      return
+    }
+
+    if (nuevaClave !== repetirClave) {
+      setErrorClave('Las dos contraseñas no coinciden.')
+      return
+    }
+
+    setGuardandoClave(true)
+    const { error } = await supabase.auth.updateUser({ password: nuevaClave })
+    setGuardandoClave(false)
+
+    if (error) {
+      if (/different/i.test(error.message)) {
+        setErrorClave('La nueva contraseña debe ser distinta a la actual.')
+      } else if (/reauth|recent/i.test(error.message)) {
+        setErrorClave('Por seguridad, cierra sesión y vuelve a entrar antes de cambiar la contraseña.')
+      } else {
+        setErrorClave('No se pudo cambiar la contraseña. Intenta de nuevo.')
+      }
+      return
+    }
+
+    cerrarCambioClave()
+    setMensaje('Tu contraseña se actualizó correctamente.')
   }
 
   // 3. Cargar recibos cuando se elige un apartamento
@@ -468,11 +528,20 @@ export default function Home() {
                     </p>
                   )}
                 </div>
-                {condoSeleccionado && (
-                  <span className="text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 px-3 py-1 rounded-full self-start sm:self-center">
-                    Tasa BCV: Bs. {formatoMonto(Number(condoSeleccionado.tasa_bcv))}
-                  </span>
-                )}
+                <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+                  {condoSeleccionado && (
+                    <span className="text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 px-3 py-1 rounded-full">
+                      Tasa BCV: Bs. {formatoMonto(Number(condoSeleccionado.tasa_bcv))}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={abrirCambioClave}
+                    className="text-xs font-semibold text-blue-700 bg-white border border-slate-200 hover:bg-blue-50 px-3 py-1.5 rounded-full transition"
+                  >
+                    Cambiar contraseña
+                  </button>
+                </div>
               </div>
 
         {mensaje && (
@@ -760,6 +829,93 @@ export default function Home() {
                   Revisar
                 </button>
               </div>
+            </div>
+          </div>
+        )}
+        {/* Ventana de cambio de contraseña */}
+        {mostrarCambioClave && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="titulo-cambio-clave">
+            <div className="w-full max-w-sm bg-white rounded-2xl shadow-xl p-5 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 id="titulo-cambio-clave" className="font-bold text-slate-800">Cambiar contraseña</h3>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Mínimo 6 caracteres. La usarás la próxima vez que entres.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={cerrarCambioClave}
+                  aria-label="Cerrar"
+                  className="shrink-0 text-slate-400 hover:text-slate-700 text-xl leading-none px-1"
+                >
+                  ×
+                </button>
+              </div>
+
+              <form onSubmit={cambiarClave} noValidate autoComplete="off" className="space-y-3">
+                {errorClave && (
+                  <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-xs font-medium">
+                    {errorClave}
+                  </div>
+                )}
+
+                <div>
+                  <label htmlFor="nueva-clave" className="block text-xs font-semibold text-slate-600 mb-1">
+                    Nueva contraseña
+                  </label>
+                  <input
+                    id="nueva-clave"
+                    type="password"
+                    name="clave-nueva-vecino"
+                    autoComplete="new-password"
+                    placeholder="••••••••"
+                    className={`w-full p-2.5 border rounded-lg text-sm ${errorClave ? 'border-rose-300' : 'border-slate-300'}`}
+                    value={nuevaClave}
+                    onChange={(e) => {
+                      setNuevaClave(e.target.value)
+                      if (errorClave) setErrorClave('')
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="repetir-clave" className="block text-xs font-semibold text-slate-600 mb-1">
+                    Repite la contraseña
+                  </label>
+                  <input
+                    id="repetir-clave"
+                    type="password"
+                    name="clave-repetida-vecino"
+                    autoComplete="new-password"
+                    placeholder="••••••••"
+                    className={`w-full p-2.5 border rounded-lg text-sm ${errorClave ? 'border-rose-300' : 'border-slate-300'}`}
+                    value={repetirClave}
+                    onChange={(e) => {
+                      setRepetirClave(e.target.value)
+                      if (errorClave) setErrorClave('')
+                    }}
+                  />
+                </div>
+
+                <div className="flex gap-3 pt-1">
+                  <button
+                    type="submit"
+                    disabled={guardandoClave}
+                    className="flex-1 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white py-2.5 rounded-lg text-sm font-semibold"
+                  >
+                    {guardandoClave ? 'Guardando…' : 'Guardar'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={guardandoClave}
+                    onClick={cerrarCambioClave}
+                    className="px-4 py-2.5 border rounded-lg text-sm text-slate-600 hover:bg-slate-100"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         )}
