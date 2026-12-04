@@ -1,17 +1,49 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="16" fill="#2563EB"/>
-  <!-- Edificio -->
-  <rect x="14" y="24" width="22" height="28" rx="2.5" fill="white"/>
-  <rect x="34" y="32" width="16" height="20" rx="2" fill="#BFDBFE"/>
-  <!-- Ventanas -->
-  <rect x="19" y="29" width="4" height="4" rx="0.8" fill="#2563EB"/>
-  <rect x="27" y="29" width="4" height="4" rx="0.8" fill="#2563EB"/>
-  <rect x="19" y="36" width="4" height="4" rx="0.8" fill="#2563EB"/>
-  <rect x="27" y="36" width="4" height="4" rx="0.8" fill="#2563EB"/>
-  <rect x="23" y="44" width="4" height="8" rx="0.8" fill="#2563EB"/>
-  <rect x="39" y="37" width="3.5" height="3.5" rx="0.7" fill="#2563EB"/>
-  <rect x="39" y="43" width="3.5" height="3.5" rx="0.7" fill="#2563EB"/>
-  <!-- Ruiseñor minimalista arriba -->
-  <path d="M40 21c2.5-3.5 6.5-5.5 11-5.5-1.2 1.8-1.5 3.5-0.8 5.2-2.2 0.2-4.2 1.2-5.7 2.8-1.5 1.6-3.8 1.8-5.5 0.5-1.2-0.9-1.1-2.1 1-3z" fill="#FDE047"/>
-  <circle cx="48.5" cy="17.8" r="0.9" fill="#1E3A8A"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Ruiseñor">
+  <defs>
+    <linearGradient id="copa" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f766e"/>
+      <stop offset="1" stop-color="#1e3a8a"/>
+    </linearGradient>
+    <linearGradient id="cuerpo" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c08a5e"/>
+      <stop offset="1" stop-color="#8a5a38"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="64" height="64" rx="15" fill="url(#copa)"/>
+  <circle cx="32" cy="32" r="24" fill="#ffffff" opacity="0.07"/>
+
+  <!-- rama -->
+  <path d="M8 50 q24 7 48 -1" fill="none" stroke="#4b2f1e" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M44 49 q5 -4 9 -3" fill="none" stroke="#4b2f1e" stroke-width="2" stroke-linecap="round"/>
+
+  <!-- cola -->
+  <path d="M18 40 L8 52 L24 46 Z" fill="#7a4c2f"/>
+
+  <!-- cuerpo -->
+  <ellipse cx="33" cy="35" rx="15" ry="10.5" transform="rotate(-10 33 35)" fill="url(#cuerpo)"/>
+
+  <!-- vientre -->
+  <ellipse cx="34" cy="39" rx="10.5" ry="6" transform="rotate(-10 34 39)" fill="#efd8bd"/>
+
+  <!-- ala -->
+  <path d="M27 30 q13 -3 18 9 q-12 5 -18 -9 Z" fill="#74472b"/>
+  <path d="M29 31 q10 -1 14 7" fill="none" stroke="#5c3721" stroke-width="1.2" stroke-linecap="round"/>
+
+  <!-- cabeza -->
+  <circle cx="44" cy="25" r="8.2" fill="#c08a5e"/>
+
+  <!-- ojo -->
+  <circle cx="47" cy="23" r="1.9" fill="#1f2937"/>
+  <circle cx="47.6" cy="22.4" r="0.6" fill="#ffffff"/>
+
+  <!-- pico -->
+  <path d="M51.5 25.2 L59 24 L51.5 28 Z" fill="#f4a62a"/>
+
+  <!-- nota musical -->
+  <g fill="#fdf4e3" opacity="0.9">
+    <circle cx="19" cy="20" r="2.6"/>
+    <rect x="21" y="9" width="1.6" height="11" rx="0.8"/>
+    <path d="M22.6 9 q5 1 6 4 q-3 -2 -6 -1.2 Z"/>
+  </g>
 </svg>

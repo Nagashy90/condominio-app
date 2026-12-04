@@ -578,16 +578,17 @@ export default function Home() {
   return (
     <main className="min-h-screen bg-slate-100 text-slate-800 pb-12">
       {/* Banner superior */}
-      <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-emerald-900 text-white">
-        <div className="max-w-2xl mx-auto px-4 py-6 md:py-8 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <img src="/icon.svg" alt="Los Ruiseñores" className="w-12 h-12 rounded-xl shadow-md ring-2 ring-white/20" />
-            <div>
-              <h1 className="text-xl md:text-2xl font-bold tracking-tight">
-                Condominio Los Ruiseñores
-              </h1>
-              <p className="text-xs md:text-sm text-blue-100/80">Consulta y paga tu recibo en línea</p>
-            </div>
+      <div
+        className="relative bg-slate-900 bg-cover bg-center text-white"
+        style={{ backgroundImage: "url('/ruisenor.jpg')" }}
+      >
+        <div className="absolute inset-0 bg-gradient-to-r from-slate-950/75 via-slate-900/55 to-emerald-950/30" />
+        <div className="relative max-w-2xl mx-auto px-4 py-10 md:py-14 flex items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl md:text-3xl font-bold tracking-tight drop-shadow-md">
+              Condominio Los Ruiseñores
+            </h1>
+            <p className="text-sm text-blue-100/85 mt-1">Consulta y paga tu recibo en línea</p>
           </div>
           <div className="flex items-center gap-2">
             {user && (
