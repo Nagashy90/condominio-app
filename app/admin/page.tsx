@@ -216,6 +216,13 @@ export default function AdminPanel() {
   const [subiendoDetalle, setSubiendoDetalle] = useState(false)
   const [archivoNuevoRecibo, setArchivoNuevoRecibo] = useState<File | null>(null)
   const archivoNuevoReciboRef = useRef<HTMLInputElement>(null)
+
+  // Eliminar recibos
+  const [mostrarEliminarRecibos, setMostrarEliminarRecibos] = useState(false)
+  const [recibosAdmin, setRecibosAdmin] = useState<any[]>([])
+  const [filtroEliminar, setFiltroEliminar] = useState('')
+  const [reciboAEliminar, setReciboAEliminar] = useState<any>(null)
+  const [eliminandoRecibo, setEliminandoRecibo] = useState(false)
   const [pagosPendientes, setPagosPendientes] = useState<any[]>([])
   const [mensaje, setMensaje] = useState('')
   const [toast, setToast] = useState<{ id: number; tipo: 'exito' | 'error'; texto: string } | null>(null)
@@ -253,6 +260,14 @@ export default function AdminPanel() {
           year: 'numeric',
         })
       : null
+
+  const recibosAdminFiltrados = recibosAdmin.filter((r) => {
+    const q = filtroEliminar.trim().toLowerCase()
+    if (!q) return true
+    return `${r.mes_anio || ''} ${r.concepto || ''} ${r.inmuebles?.identificador || ''} ${r.inmuebles?.propietario_nombre || ''}`
+      .toLowerCase()
+      .includes(q)
+  })
 
   async function verificarAcceso() {
     const { data: { session } } = await supabase.auth.getSession()
@@ -428,6 +443,90 @@ export default function AdminPanel() {
 
     setSubiendoDetalle(false)
     return true
+  }
+
+  // Abre la lista de recibos para eliminar
+  async function abrirEliminarRecibos() {
+    setMostrarEliminarRecibos(true)
+    setFiltroEliminar('')
+    setReciboAEliminar(null)
+
+    const ids = inmuebles.map((i) => i.id)
+    if (ids.length === 0) {
+      setRecibosAdmin([])
+      return
+    }
+
+    const { data, error } = await supabase
+      .from('recibos')
+      .select('*, inmuebles(identificador, propietario_nombre), pagos(count)')
+      .in('inmueble_id', ids)
+      .order('created_at', { ascending: false })
+
+    if (error) {
+      setToast({
+        id: Date.now(),
+        tipo: 'error',
+        texto: `No se pudieron cargar los recibos: ${error.message}`,
+      })
+      return
+    }
+
+    setRecibosAdmin(data || [])
+  }
+
+  function cerrarEliminarRecibos() {
+    setMostrarEliminarRecibos(false)
+    setFiltroEliminar('')
+    setReciboAEliminar(null)
+  }
+
+  // Borra el recibo y su archivo adjunto (el archivo primero: la política
+  // de Storage necesita que el recibo todavía exista).
+  async function eliminarReciboConfirmado() {
+    if (!reciboAEliminar) return
+
+    setEliminandoRecibo(true)
+
+    if (reciboAEliminar.detalle_path) {
+      const { error: errorArchivo } = await supabase.storage
+        .from('recibos-detalle')
+        .remove([reciboAEliminar.detalle_path])
+
+      if (errorArchivo) {
+        setEliminandoRecibo(false)
+        setToast({
+          id: Date.now(),
+          tipo: 'error',
+          texto: `No se pudo borrar el archivo adjunto: ${errorArchivo.message}`,
+        })
+        return
+      }
+    }
+
+    const { error } = await supabase
+      .from('recibos')
+      .delete()
+      .eq('id', reciboAEliminar.id)
+
+    setEliminandoRecibo(false)
+
+    if (error) {
+      setToast({
+        id: Date.now(),
+        tipo: 'error',
+        texto: `No se pudo eliminar el recibo: ${error.message}`,
+      })
+      return
+    }
+
+    setRecibosAdmin((prev) => prev.filter((r) => r.id !== reciboAEliminar.id))
+    setReciboAEliminar(null)
+    setToast({
+      id: Date.now(),
+      tipo: 'exito',
+      texto: 'Recibo eliminado correctamente.',
+    })
   }
 
   async function cargarPagosPendientes(idCondo: string) {
@@ -836,7 +935,16 @@ export default function AdminPanel() {
 
             {/* Emitir Nuevo Recibo */}
             <form onSubmit={crearRecibo} noValidate className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-3">
-              <h2 className="text-lg font-bold">Emitir Nuevo Recibo</h2>
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-lg font-bold">Emitir Nuevo Recibo</h2>
+                <button
+                  type="button"
+                  onClick={abrirEliminarRecibos}
+                  className="text-xs font-semibold text-rose-600 hover:text-rose-800 hover:underline"
+                >
+                  Eliminar un recibo
+                </button>
+              </div>
               <SelectorApartamento
                 inmuebles={inmuebles}
                 value={inmuebleRecibo}
@@ -988,6 +1096,133 @@ export default function AdminPanel() {
         )}
 
       </div>
+
+      {/* Modal para eliminar recibos */}
+      {mostrarEliminarRecibos && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-lg max-h-[90vh] rounded-2xl shadow-xl border border-slate-200 p-5 flex flex-col gap-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">Eliminar recibo</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {reciboAEliminar
+                    ? 'Esta acción no se puede deshacer.'
+                    : 'Busca el recibo que quieres borrar.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={cerrarEliminarRecibos}
+                disabled={eliminandoRecibo}
+                aria-label="Cerrar"
+                className="shrink-0 text-slate-400 hover:text-slate-700 text-xl leading-none px-1 disabled:opacity-50"
+              >
+                ×
+              </button>
+            </div>
+
+            {reciboAEliminar ? (
+              <div className="space-y-4">
+                <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl space-y-1">
+                  <p className="font-semibold text-rose-800">
+                    {reciboAEliminar.inmuebles?.identificador} — {reciboAEliminar.mes_anio}
+                  </p>
+                  <p className="text-xs text-rose-700">
+                    {reciboAEliminar.concepto} · ${Number(reciboAEliminar.monto_usd).toFixed(2)}
+                  </p>
+                  {reciboAEliminar.detalle_path && (
+                    <p className="text-xs text-rose-700">
+                      También se borrará el archivo detallado adjunto.
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={eliminarReciboConfirmado}
+                    disabled={eliminandoRecibo}
+                    className="flex-1 bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white py-2.5 rounded-lg text-sm font-semibold"
+                  >
+                    {eliminandoRecibo ? 'Eliminando…' : 'Sí, eliminar recibo'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReciboAEliminar(null)}
+                    disabled={eliminandoRecibo}
+                    className="px-4 py-2.5 border rounded-lg text-sm text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <input
+                  type="search"
+                  value={filtroEliminar}
+                  onChange={(e) => setFiltroEliminar(e.target.value)}
+                  placeholder="Buscar por mes, apartamento o propietario…"
+                  className="w-full p-2.5 border rounded-lg text-sm"
+                />
+
+                <div className="overflow-y-auto space-y-2 pr-1">
+                  {recibosAdminFiltrados.length === 0 ? (
+                    <p className="text-sm text-slate-500 py-4">
+                      No hay recibos que coincidan con la búsqueda.
+                    </p>
+                  ) : (
+                    recibosAdminFiltrados.map((r) => {
+                      const pagosCount = Number(r.pagos?.[0]?.count || 0)
+                      return (
+                        <div
+                          key={r.id}
+                          className="p-3 border rounded-xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-slate-50"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-semibold text-slate-800 text-sm">
+                              {r.inmuebles?.identificador} — {r.mes_anio}
+                            </p>
+                            <p className="text-xs text-slate-500">
+                              {r.concepto} · ${Number(r.monto_usd).toFixed(2)}
+                            </p>
+                            <p className="text-xs text-slate-400 mt-0.5">
+                              {r.estado}
+                              {r.detalle_path ? ' · con detalle adjunto' : ' · sin detalle'}
+                              {pagosCount > 0 && ` · ${pagosCount} pago(s)`}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={pagosCount > 0}
+                            onClick={() => setReciboAEliminar(r)}
+                            title={
+                              pagosCount > 0
+                                ? 'No se puede eliminar: tiene pagos registrados.'
+                                : 'Eliminar este recibo'
+                            }
+                            className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            {pagosCount > 0 ? 'Con pagos' : 'Eliminar'}
+                          </button>
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={cerrarEliminarRecibos}
+                  className="self-end px-4 py-2 border rounded-lg text-sm text-slate-600 hover:bg-slate-100"
+                >
+                  Cerrar
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Modal para motivo de rechazo */}
       {pagoARechazar && (
