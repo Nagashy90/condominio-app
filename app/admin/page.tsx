@@ -213,9 +213,7 @@ export default function AdminPanel() {
   const [condoId, setCondoId] = useState('')
   const [tasaBcv, setTasaBcv] = useState('')
   const [inmuebles, setInmuebles] = useState<any[]>([])
-  const [recibosCondo, setRecibosCondo] = useState<any[]>([])
-  const [filtroRecibos, setFiltroRecibos] = useState('')
-  const [subiendoDetalle, setSubiendoDetalle] = useState('')
+  const [subiendoDetalle, setSubiendoDetalle] = useState(false)
   const [archivoNuevoRecibo, setArchivoNuevoRecibo] = useState<File | null>(null)
   const archivoNuevoReciboRef = useRef<HTMLInputElement>(null)
   const [pagosPendientes, setPagosPendientes] = useState<any[]>([])
@@ -230,7 +228,7 @@ export default function AdminPanel() {
   const [mesAnio, setMesAnio] = useState('Diciembre 2026')
   const [concepto, setConcepto] = useState('Cuota ordinaria de condominio')
   const [montoUsd, setMontoUsd] = useState('')
-  const [errorRecibo, setErrorRecibo] = useState<{ campo: '' | 'inmueble' | 'mes' | 'monto' | 'concepto'; texto: string }>({ campo: '', texto: '' })
+  const [errorRecibo, setErrorRecibo] = useState<{ campo: '' | 'inmueble' | 'mes' | 'monto' | 'concepto' | 'archivo'; texto: string }>({ campo: '', texto: '' })
 
   // Control de acceso
   const [estadoAcceso, setEstadoAcceso] = useState<'cargando' | 'sin_sesion' | 'sin_permiso' | 'autorizado'>('cargando')
@@ -255,15 +253,6 @@ export default function AdminPanel() {
           year: 'numeric',
         })
       : null
-
-  // Búsqueda simple de recibos por mes, apartamento o propietario
-  const recibosFiltrados = recibosCondo.filter((r) => {
-    const q = filtroRecibos.trim().toLowerCase()
-    if (!q) return true
-    return `${r.mes_anio || ''} ${r.concepto || ''} ${r.inmuebles?.identificador || ''} ${r.inmuebles?.propietario_nombre || ''}`
-      .toLowerCase()
-      .includes(q)
-  })
 
   async function verificarAcceso() {
     const { data: { session } } = await supabase.auth.getSession()
@@ -361,40 +350,15 @@ export default function AdminPanel() {
             })
           )
         setInmuebles(ordenados)
-        cargarRecibosCondo(ordenados.map((i) => i.id))
-      } else {
-        setRecibosCondo([])
       }
 
       cargarPagosPendientes(id)
       sincronizarTasaBcv(id)
-    } else {
-      setRecibosCondo([])
     }
   }
 
-  // Recibos del condominio con su archivo detallado
-  async function cargarRecibosCondo(ids: string[]) {
-    if (ids.length === 0) {
-      setRecibosCondo([])
-      return
-    }
-
-    const { data } = await supabase
-      .from('recibos')
-      .select('*, inmuebles(identificador, propietario_nombre)')
-      .in('inmueble_id', ids)
-      .order('mes_anio', { ascending: false })
-
-    if (data) setRecibosCondo(data)
-  }
-
-  // Sube el recibo detallado de un recibo y guarda su ruta
-  async function subirDetalle(
-    reciboId: string,
-    archivo: File,
-    anteriorPath?: string | null
-  ) {
+  // Sube el recibo detallado y guarda su ruta en el recibo
+  async function subirDetalle(reciboId: string, archivo: File) {
     const tiposPermitidos = ['application/pdf', 'image/jpeg', 'image/png']
     const tipo = archivo.type || 'application/pdf'
 
@@ -416,7 +380,7 @@ export default function AdminPanel() {
       return false
     }
 
-    setSubiendoDetalle(reciboId)
+    setSubiendoDetalle(true)
 
     const nombreLimpio = archivo.name
       .normalize('NFD')
@@ -429,7 +393,7 @@ export default function AdminPanel() {
       .upload(path, archivo, { upsert: false, contentType: tipo })
 
     if (errorSubida) {
-      setSubiendoDetalle('')
+      setSubiendoDetalle(false)
       setToast({
         id: Date.now(),
         tipo: 'error',
@@ -451,7 +415,7 @@ export default function AdminPanel() {
     if (errorGuardado) {
       // Si no se pudo guardar la ruta, no dejar el archivo huérfano
       await supabase.storage.from('recibos-detalle').remove([path])
-      setSubiendoDetalle('')
+      setSubiendoDetalle(false)
       setToast({
         id: Date.now(),
         tipo: 'error',
@@ -460,113 +424,8 @@ export default function AdminPanel() {
       return false
     }
 
-    // Borrar el archivo anterior si se está reemplazando
-    if (anteriorPath && anteriorPath !== path) {
-      await supabase.storage.from('recibos-detalle').remove([anteriorPath])
-    }
-
-    setRecibosCondo((prev) =>
-      prev.map((r) =>
-        r.id === reciboId
-          ? {
-              ...r,
-              detalle_path: path,
-              detalle_nombre: archivo.name,
-              detalle_tipo: tipo,
-              detalle_tamano: archivo.size,
-            }
-          : r
-      )
-    )
-    setSubiendoDetalle('')
-    setToast({
-      id: Date.now(),
-      tipo: 'exito',
-      texto: 'Recibo detallado adjuntado correctamente.',
-    })
+    setSubiendoDetalle(false)
     return true
-  }
-
-  // Quita el recibo detallado de un recibo
-  async function quitarDetalle(reciboId: string, path: string) {
-    setSubiendoDetalle(reciboId)
-    const { error: errorArchivo } = await supabase.storage
-      .from('recibos-detalle')
-      .remove([path])
-
-    if (errorArchivo) {
-      setSubiendoDetalle('')
-      setToast({
-        id: Date.now(),
-        tipo: 'error',
-        texto: `No se pudo borrar el archivo: ${errorArchivo.message}`,
-      })
-      return
-    }
-
-    const { error } = await supabase
-      .from('recibos')
-      .update({
-        detalle_path: null,
-        detalle_nombre: null,
-        detalle_tipo: null,
-        detalle_tamano: null,
-      })
-      .eq('id', reciboId)
-
-    setSubiendoDetalle('')
-
-    if (error) {
-      setToast({
-        id: Date.now(),
-        tipo: 'error',
-        texto: `No se pudo quitar el adjunto: ${error.message}`,
-      })
-      return
-    }
-
-    setRecibosCondo((prev) =>
-      prev.map((r) =>
-        r.id === reciboId
-          ? {
-              ...r,
-              detalle_path: null,
-              detalle_nombre: null,
-              detalle_tipo: null,
-              detalle_tamano: null,
-            }
-          : r
-      )
-    )
-    setToast({
-      id: Date.now(),
-      tipo: 'exito',
-      texto: 'Recibo detallado quitado.',
-    })
-  }
-
-  // Abre el recibo detallado con un enlace temporal y seguro
-  async function abrirDetalle(path: string) {
-    const ventana = window.open('', '_blank')
-    const { data, error } = await supabase.storage
-      .from('recibos-detalle')
-      .createSignedUrl(path, 3600)
-
-    if (error || !data?.signedUrl) {
-      ventana?.close()
-      setToast({
-        id: Date.now(),
-        tipo: 'error',
-        texto: 'No se pudo abrir el recibo detallado.',
-      })
-      return
-    }
-
-    if (ventana) {
-      ventana.location.href = data.signedUrl
-    } else {
-      window.location.href = data.signedUrl
-    }
   }
 
   async function cargarPagosPendientes(idCondo: string) {
@@ -739,6 +598,15 @@ export default function AdminPanel() {
       return
     }
 
+    // El recibo detallado es parte del recibo: no se puede emitir sin él.
+    if (!archivoNuevoRecibo) {
+      setErrorRecibo({
+        campo: 'archivo',
+        texto: 'Adjunta el recibo de condominio detallado.',
+      })
+      return
+    }
+
     const { data: nuevoRecibo, error } = await supabase
       .from('recibos')
       .insert({
@@ -760,21 +628,28 @@ export default function AdminPanel() {
       return
     }
 
-    // Si el administrador eligió un archivo, se adjunta al recibo recién creado
-    if (archivoNuevoRecibo) {
-      await subirDetalle(nuevoRecibo.id, archivoNuevoRecibo)
-      setArchivoNuevoRecibo(null)
-      if (archivoNuevoReciboRef.current) archivoNuevoReciboRef.current.value = ''
-    } else {
+    // Se adjunta el recibo detallado al recibo recién creado.
+    const adjuntado = await subirDetalle(nuevoRecibo.id, archivoNuevoRecibo)
+
+    if (!adjuntado) {
+      // Si el archivo no se pudo adjuntar, no dejar un recibo incompleto.
+      await supabase.from('recibos').delete().eq('id', nuevoRecibo.id)
       setToast({
         id: Date.now(),
-        tipo: 'exito',
-        texto: `Recibo de ${mesAnio} emitido con éxito.`,
+        tipo: 'error',
+        texto: 'No se emitió el recibo porque no se pudo adjuntar el detalle.',
       })
+      return
     }
 
+    setToast({
+      id: Date.now(),
+      tipo: 'exito',
+      texto: `Recibo de ${mesAnio} emitido con su recibo detallado.`,
+    })
     setMontoUsd('')
-    cargarRecibosCondo(inmuebles.map((i) => i.id))
+    setArchivoNuevoRecibo(null)
+    if (archivoNuevoReciboRef.current) archivoNuevoReciboRef.current.value = ''
   }
 
   // El aviso se cierra solo a los 3 segundos
@@ -1009,21 +884,36 @@ export default function AdminPanel() {
               )}
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Recibo detallado (opcional)
+                  Recibo de condominio detallado <span className="text-rose-600">*</span>
                 </label>
                 <input
                   ref={archivoNuevoReciboRef}
                   type="file"
                   accept=".pdf,image/jpeg,image/png"
-                  onChange={(e) => setArchivoNuevoRecibo(e.target.files?.[0] || null)}
-                  className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-100 file:text-slate-700 file:text-xs file:font-semibold hover:file:bg-slate-200"
+                  onChange={(e) => {
+                    setArchivoNuevoRecibo(e.target.files?.[0] || null)
+                    if (errorRecibo.campo === 'archivo') {
+                      setErrorRecibo({ campo: '', texto: '' })
+                    }
+                  }}
+                  className={`w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-100 file:text-slate-700 file:text-xs file:font-semibold hover:file:bg-slate-200 ${
+                    errorRecibo.campo === 'archivo' ? 'border border-red-400 rounded-lg p-1' : ''
+                  }`}
                 />
                 <p className="mt-1 text-[11px] text-slate-500">
-                  PDF, JPG o PNG de hasta 10 MB. El propietario podrá verlo desde su portal.
+                  PDF, JPG o PNG de hasta 10 MB. Se adjunta al recibo y el propietario
+                  puede verlo desde su portal.
                 </p>
+                {errorRecibo.campo === 'archivo' && (
+                  <p className="mt-1 text-xs font-medium text-red-600">{errorRecibo.texto}</p>
+                )}
               </div>
-              <button type="submit" className="w-full bg-blue-600 hover:bg-blue-700 text-white py-2.5 rounded-lg text-sm font-semibold">
-                Emitir Recibo
+              <button
+                type="submit"
+                disabled={subiendoDetalle}
+                className="w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white py-2.5 rounded-lg text-sm font-semibold"
+              >
+                {subiendoDetalle ? 'Adjuntando recibo…' : 'Emitir Recibo'}
               </button>
             </form>
           </div>
@@ -1091,105 +981,6 @@ export default function AdminPanel() {
           </div>
         )}
 
-        {/* Recibos del condominio y recibo detallado */}
-        {condoId && (
-          <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-            <h2 className="text-lg font-bold">Recibos y Recibo Detallado</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Adjunta el recibo de condominio detallado (PDF o imagen). El propietario
-              podrá verlo desde su portal, en el recibo correspondiente.
-            </p>
-
-            <input
-              type="search"
-              value={filtroRecibos}
-              onChange={(e) => setFiltroRecibos(e.target.value)}
-              placeholder="Filtrar por mes, apartamento o propietario…"
-              className="w-full mt-4 p-2.5 border rounded-lg text-sm"
-            />
-
-            {recibosFiltrados.length === 0 ? (
-              <p className="text-sm text-slate-500 mt-4">
-                No hay recibos que coincidan con la búsqueda.
-              </p>
-            ) : (
-              <div className="mt-4 space-y-2 max-h-[30rem] overflow-y-auto pr-1">
-                {recibosFiltrados.map((r) => (
-                  <div
-                    key={r.id}
-                    className="p-3 border rounded-xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-slate-50"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-semibold text-slate-800 text-sm">
-                        {r.inmuebles?.identificador} — {r.mes_anio}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        {r.concepto} · ${Number(r.monto_usd).toFixed(2)}
-                      </p>
-                      {r.detalle_path ? (
-                        <p className="text-xs text-emerald-700 mt-1 truncate">
-                          ✓ {r.detalle_nombre || 'Recibo detallado adjunto'}
-                        </p>
-                      ) : (
-                        <p className="text-xs text-slate-400 mt-1">
-                          Sin recibo detallado adjunto
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {r.detalle_path && (
-                        <button
-                          type="button"
-                          onClick={() => abrirDetalle(r.detalle_path)}
-                          className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-blue-700 hover:bg-blue-50"
-                        >
-                          Ver
-                        </button>
-                      )}
-
-                      <label
-                        className={`text-xs font-semibold px-3 py-1.5 rounded-lg border cursor-pointer ${
-                          subiendoDetalle === r.id
-                            ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-wait'
-                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-                        }`}
-                      >
-                        {subiendoDetalle === r.id
-                          ? 'Subiendo…'
-                          : r.detalle_path
-                            ? 'Reemplazar'
-                            : 'Adjuntar'}
-                        <input
-                          type="file"
-                          accept=".pdf,image/jpeg,image/png"
-                          className="hidden"
-                          disabled={subiendoDetalle === r.id}
-                          onChange={(e) => {
-                            const archivo = e.target.files?.[0]
-                            e.target.value = ''
-                            if (archivo) subirDetalle(r.id, archivo, r.detalle_path)
-                          }}
-                        />
-                      </label>
-
-                      {r.detalle_path && (
-                        <button
-                          type="button"
-                          disabled={subiendoDetalle === r.id}
-                          onClick={() => quitarDetalle(r.id, r.detalle_path)}
-                          className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 disabled:opacity-50"
-                        >
-                          Quitar
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
       </div>
 
       {/* Modal para motivo de rechazo */}
