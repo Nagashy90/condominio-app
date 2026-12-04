@@ -115,6 +115,7 @@ export default function Home() {
   const [repetirClave, setRepetirClave] = useState('')
   const [errorClave, setErrorClave] = useState('')
   const [guardandoClave, setGuardandoClave] = useState(false)
+  const [claveActualizada, setClaveActualizada] = useState(false)
 
   const formPagoRef = useRef<HTMLFormElement>(null)
   const mensajeRef = useRef<HTMLDivElement>(null)
@@ -147,10 +148,15 @@ export default function Home() {
       if (session?.user) cargarDatosPropietario(session.user.id)
     })
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((evento, session) => {
       setUser(session?.user ?? null)
       if (session?.user) {
-        cargarDatosPropietario(session.user.id)
+        // No recargar los recibos en cada evento de sesión (por ejemplo,
+        // al cambiar la contraseña): eso hacía parpadear la tarjeta y
+        // borraba el mensaje de confirmación.
+        if (evento === 'SIGNED_IN' || evento === 'INITIAL_SESSION') {
+          cargarDatosPropietario(session.user.id)
+        }
       } else {
         setInmueblesUsuario([])
         setInmuebleUsuario(null)
@@ -259,6 +265,7 @@ export default function Home() {
     setNuevaClave('')
     setRepetirClave('')
     setErrorClave('')
+    setClaveActualizada(false)
     setInmueblesUsuario([])
     setInmuebleUsuario(null)
     setInmuebleId('')
@@ -271,6 +278,7 @@ export default function Home() {
     setNuevaClave('')
     setRepetirClave('')
     setErrorClave('')
+    setClaveActualizada(false)
     setMostrarCambioClave(true)
   }
 
@@ -279,6 +287,7 @@ export default function Home() {
     setNuevaClave('')
     setRepetirClave('')
     setErrorClave('')
+    setClaveActualizada(false)
   }
 
   // Cambia la contraseña del usuario con la sesión actual
@@ -311,8 +320,10 @@ export default function Home() {
       return
     }
 
-    cerrarCambioClave()
-    setMensaje('Tu contraseña se actualizó correctamente.')
+    // La confirmación se muestra dentro de la misma ventana.
+    setClaveActualizada(true)
+    setNuevaClave('')
+    setRepetirClave('')
   }
 
   // 3. Cargar recibos cuando se elige un apartamento
@@ -838,21 +849,46 @@ export default function Home() {
             <div className="w-full max-w-sm bg-white rounded-2xl shadow-xl p-5 space-y-4">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h3 id="titulo-cambio-clave" className="font-bold text-slate-800">Cambiar contraseña</h3>
+                  <h3 id="titulo-cambio-clave" className="font-bold text-slate-800">
+                    {claveActualizada ? 'Contraseña actualizada' : 'Cambiar contraseña'}
+                  </h3>
                   <p className="text-xs text-slate-500 mt-1">
-                    Mínimo 6 caracteres. La usarás la próxima vez que entres.
+                    {claveActualizada
+                      ? 'El cambio se aplicó a tu cuenta.'
+                      : 'Mínimo 6 caracteres. La usarás la próxima vez que entres.'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={cerrarCambioClave}
-                  aria-label="Cerrar"
-                  className="shrink-0 text-slate-400 hover:text-slate-700 text-xl leading-none px-1"
-                >
-                  ×
-                </button>
+                {!claveActualizada && (
+                  <button
+                    type="button"
+                    onClick={cerrarCambioClave}
+                    aria-label="Cerrar"
+                    className="shrink-0 text-slate-400 hover:text-slate-700 text-xl leading-none px-1"
+                  >
+                    ×
+                  </button>
+                )}
               </div>
 
+              {claveActualizada ? (
+                <div className="space-y-4">
+                  <div className="flex items-start gap-3 p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
+                    <span className="shrink-0 w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold">
+                      ✓
+                    </span>
+                    <p className="text-sm text-emerald-800">
+                      Tu contraseña se cambió correctamente. Úsala la próxima vez que entres al portal.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={cerrarCambioClave}
+                    className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 rounded-lg text-sm font-semibold"
+                  >
+                    Entendido
+                  </button>
+                </div>
+              ) : (
               <form onSubmit={cambiarClave} noValidate autoComplete="off" className="space-y-3">
                 {errorClave && (
                   <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-xs font-medium">
@@ -916,6 +952,7 @@ export default function Home() {
                   </button>
                 </div>
               </form>
+              )}
             </div>
           </div>
         )}
