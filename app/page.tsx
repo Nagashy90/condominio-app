@@ -491,6 +491,26 @@ export default function Home() {
     }
   }
 
+  // Abre el recibo de condominio detallado con un enlace temporal
+  async function abrirReciboDetalle(path: string) {
+    const ventana = window.open('', '_blank')
+    const { data, error } = await supabase.storage
+      .from('recibos-detalle')
+      .createSignedUrl(path, 3600)
+
+    if (error || !data?.signedUrl) {
+      ventana?.close()
+      setMensaje('No se pudo abrir el recibo detallado. Intenta de nuevo en un momento.')
+      return
+    }
+
+    if (ventana) {
+      ventana.location.href = data.signedUrl
+    } else {
+      window.location.href = data.signedUrl
+    }
+  }
+
   return (
     <main className="min-h-screen bg-slate-100 text-slate-800 pb-12">
       {/* Banner superior */}
@@ -742,7 +762,16 @@ export default function Home() {
                     )}
                   </div>
 
-                  <div className="shrink-0">
+                  <div className="shrink-0 flex flex-col items-stretch sm:items-end gap-2">
+                    {r.detalle_path && (
+                      <button
+                        type="button"
+                        onClick={() => abrirReciboDetalle(r.detalle_path)}
+                        className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition"
+                      >
+                        Ver recibo detallado
+                      </button>
+                    )}
                     {r.estado === 'pendiente' && (
                       <button 
                         onClick={() => setAvisoPagoPara(r)}
