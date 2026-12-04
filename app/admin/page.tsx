@@ -260,6 +260,13 @@ export default function AdminPanel() {
   const [filtroEliminar, setFiltroEliminar] = useState('')
   const [reciboAEliminar, setReciboAEliminar] = useState<any>(null)
   const [eliminandoRecibo, setEliminandoRecibo] = useState(false)
+
+  // Revertir un pago aprobado
+  const [mostrarRevertirPago, setMostrarRevertirPago] = useState(false)
+  const [pagosAprobados, setPagosAprobados] = useState<any[]>([])
+  const [filtroPagoAprobado, setFiltroPagoAprobado] = useState('')
+  const [pagoARevertir, setPagoARevertir] = useState<any>(null)
+  const [revirtiendoPago, setRevirtiendoPago] = useState(false)
   const [pagosPendientes, setPagosPendientes] = useState<any[]>([])
   const [mensaje, setMensaje] = useState('')
   const [toast, setToast] = useState<{ id: number; tipo: 'exito' | 'error'; texto: string } | null>(null)
@@ -306,6 +313,14 @@ export default function AdminPanel() {
       .includes(q)
   })
 
+  const pagosAprobadosFiltrados = pagosAprobados.filter((p) => {
+    const q = filtroPagoAprobado.trim().toLowerCase()
+    if (!q) return true
+    return `${p.referencia || ''} ${p.recibos?.mes_anio || ''} ${p.recibos?.inmuebles?.identificador || ''} ${p.recibos?.inmuebles?.propietario_nombre || ''}`
+      .toLowerCase()
+      .includes(q)
+  })
+
   async function verificarAcceso() {
     const { data: { session } } = await supabase.auth.getSession()
     if (!session) {
@@ -338,6 +353,9 @@ export default function AdminPanel() {
     setInmuebleRecibo('')
     setMontoUsd('')
     setErrorRecibo({ campo: '', texto: '' })
+    setMostrarEliminarRecibos(false)
+    setMostrarRevertirPago(false)
+    setPagoARevertir(null)
     setToast(null)
   }
 
@@ -567,6 +585,76 @@ export default function AdminPanel() {
       tipo: 'exito',
       texto: 'Recibo eliminado correctamente.',
     })
+  }
+
+  // Abre la lista de pagos aprobados para revertir uno
+  async function abrirRevertirPago() {
+    setMostrarRevertirPago(true)
+    setFiltroPagoAprobado('')
+    setPagoARevertir(null)
+
+    const { data, error } = await supabase
+      .from('pagos')
+      .select(`
+        *,
+        recibos!recibo_id (
+          mes_anio, monto_usd, monto_abonado, interes_moratorio,
+          inmuebles ( id, identificador, propietario_nombre, condominio_id )
+        )
+      `)
+      .eq('estado', 'aprobado')
+      .order('created_at', { ascending: false })
+
+    if (error) {
+      setToast({
+        id: Date.now(),
+        tipo: 'error',
+        texto: `No se pudieron cargar los pagos: ${error.message}`,
+      })
+      return
+    }
+
+    setPagosAprobados(
+      (data || []).filter(
+        (p: any) => p.recibos?.inmuebles?.condominio_id === condoId
+      )
+    )
+  }
+
+  function cerrarRevertirPago() {
+    setMostrarRevertirPago(false)
+    setFiltroPagoAprobado('')
+    setPagoARevertir(null)
+  }
+
+  async function revertirPagoConfirmado() {
+    if (!pagoARevertir) return
+    setRevirtiendoPago(true)
+
+    const { data, error } = await supabase.rpc('revertir_pago', {
+      p_pago_id: pagoARevertir.id,
+    })
+
+    setRevirtiendoPago(false)
+
+    if (error) {
+      setToast({
+        id: Date.now(),
+        tipo: 'error',
+        texto: `No se pudo revertir el pago: ${error.message}`,
+      })
+      return
+    }
+
+    const saldoFavor = Number((data as { saldo_favor?: number } | null)?.saldo_favor || 0)
+    setPagosAprobados((prev) => prev.filter((p) => p.id !== pagoARevertir.id))
+    setPagoARevertir(null)
+    setToast({
+      id: Date.now(),
+      tipo: 'exito',
+      texto: `Pago revertido. Las deudas volvieron a su estado anterior${saldoFavor > 0 ? ` y el saldo a favor quedó en $${saldoFavor.toFixed(2)}` : ''}.`,
+    })
+    cargarPagosPendientes(condoId)
   }
 
   async function cargarPagosPendientes(idCondo: string) {
@@ -1135,7 +1223,16 @@ export default function AdminPanel() {
         {/* Pagos por Aprobar */}
         {condoId && (
           <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-            <h2 className="text-lg font-bold mb-4">Pagos por Revisar ({pagosPendientes.length})</h2>
+            <div className="flex items-center justify-between gap-3 mb-4">
+              <h2 className="text-lg font-bold">Pagos por Revisar ({pagosPendientes.length})</h2>
+              <button
+                type="button"
+                onClick={abrirRevertirPago}
+                className="text-xs font-semibold text-rose-600 hover:text-rose-800 hover:underline"
+              >
+                Revertir un pago aprobado
+              </button>
+            </div>
             {pagosPendientes.length === 0 ? (
               <p className="text-sm text-slate-500">No hay pagos pendientes por revisar en este momento.</p>
             ) : (
@@ -1195,6 +1292,136 @@ export default function AdminPanel() {
         )}
 
       </div>
+
+      {/* Modal para revertir un pago aprobado */}
+      {mostrarRevertirPago && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-lg max-h-[90vh] rounded-2xl shadow-xl border border-slate-200 p-5 flex flex-col gap-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">Revertir un pago</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {pagoARevertir
+                    ? 'Las deudas volverán al estado que tenían antes de aprobar este pago.'
+                    : 'Busca el pago que quieres deshacer.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={cerrarRevertirPago}
+                disabled={revirtiendoPago}
+                aria-label="Cerrar"
+                className="shrink-0 text-slate-400 hover:text-slate-700 text-xl leading-none px-1 disabled:opacity-50"
+              >
+                ×
+              </button>
+            </div>
+
+            {pagoARevertir ? (
+              <div className="space-y-4">
+                <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl space-y-1">
+                  <p className="font-semibold text-rose-800">
+                    {pagoARevertir.recibos?.inmuebles?.identificador} —{' '}
+                    {pagoARevertir.recibos?.mes_anio}
+                  </p>
+                  <p className="text-xs text-rose-700">
+                    Referencia: {pagoARevertir.referencia} · Monto:{' '}
+                    {pagoARevertir.moneda}{' '}
+                    {Number(pagoARevertir.monto_pagado).toLocaleString('es-VE', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </p>
+                  <p className="text-xs text-rose-700">
+                    Se deshace el reparto de este pago y se restaura el saldo anterior.
+                  </p>
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={revertirPagoConfirmado}
+                    disabled={revirtiendoPago}
+                    className="flex-1 bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white py-2.5 rounded-lg text-sm font-semibold"
+                  >
+                    {revirtiendoPago ? 'Revirtiendo…' : 'Sí, revertir pago'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPagoARevertir(null)}
+                    disabled={revirtiendoPago}
+                    className="px-4 py-2.5 border rounded-lg text-sm text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <input
+                  type="search"
+                  value={filtroPagoAprobado}
+                  onChange={(e) => setFiltroPagoAprobado(e.target.value)}
+                  placeholder="Buscar por referencia, mes o apartamento…"
+                  className="w-full p-2.5 border rounded-lg text-sm"
+                />
+
+                <div className="overflow-y-auto space-y-2 pr-1">
+                  {pagosAprobadosFiltrados.length === 0 ? (
+                    <p className="text-sm text-slate-500 py-4">
+                      No hay pagos aprobados que coincidan con la búsqueda.
+                    </p>
+                  ) : (
+                    pagosAprobadosFiltrados.map((p) => (
+                      <div
+                        key={p.id}
+                        className="p-3 border rounded-xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-slate-50"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-semibold text-slate-800 text-sm">
+                            {p.recibos?.inmuebles?.identificador} — {p.recibos?.mes_anio}
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            Ref: {p.referencia} · {p.moneda}{' '}
+                            {Number(p.monto_pagado).toLocaleString('es-VE', {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}
+                            {Number(p.monto_usd) > 0 && ` (≈ $${Number(p.monto_usd).toFixed(2)})`}
+                          </p>
+                          {p.created_at && (
+                            <p className="text-xs text-slate-400 mt-0.5">
+                              {new Date(p.created_at).toLocaleString('es-VE', {
+                                dateStyle: 'short',
+                                timeStyle: 'short',
+                              })}
+                            </p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setPagoARevertir(p)}
+                          className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                        >
+                          Revertir
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={cerrarRevertirPago}
+                  className="self-end px-4 py-2 border rounded-lg text-sm text-slate-600 hover:bg-slate-100"
+                >
+                  Cerrar
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Modal para eliminar recibos */}
       {mostrarEliminarRecibos && (
