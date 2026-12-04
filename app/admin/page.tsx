@@ -5,6 +5,209 @@ import Link from 'next/link'
 import { supabase } from '../../lib/supabase'
 import { obtenerPerfil } from '../../lib/auth'
 
+// Texto sin acentos y en minúsculas para comparar búsquedas
+function normalizarTexto(texto: string) {
+  return texto
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+}
+
+// Selector de apartamento que se puede escribir y agrupa por edificio
+function SelectorApartamento({
+  inmuebles,
+  value,
+  onChange,
+  error = false,
+}: {
+  inmuebles: any[]
+  value: string
+  onChange: (id: string) => void
+  error?: boolean
+}) {
+  const [abierto, setAbierto] = useState(false)
+  const [consulta, setConsulta] = useState('')
+  const [activo, setActivo] = useState(0)
+  const contenedorRef = useRef<HTMLDivElement>(null)
+
+  const seleccionado = inmuebles.find((i) => i.id === value)
+  const etiqueta = (i: any) => `${i.identificador} — ${i.propietario_nombre}`
+
+  const q = normalizarTexto(consulta)
+  const qCompacto = q.replace(/[^a-z0-9]/g, '')
+
+  const opciones = inmuebles
+    .filter((i) => {
+      if (!q) return true
+      const identificador = normalizarTexto(String(i.identificador))
+      const compacto = identificador.replace(/[^a-z0-9]/g, '')
+      const nombre = normalizarTexto(String(i.propietario_nombre || ''))
+      return (
+        identificador.includes(q) ||
+        (qCompacto.length > 0 && compacto.includes(qCompacto)) ||
+        nombre.includes(q)
+      )
+    })
+    .slice()
+    .sort((a, b) =>
+      String(a.identificador).localeCompare(String(b.identificador), 'es', {
+        numeric: true,
+      })
+    )
+
+  // Agrupar por edificio conservando el orden numérico
+  const grupos: { edificio: string; items: any[] }[] = []
+  for (const item of opciones) {
+    const edificio = String(item.identificador).split('-')[0]
+    const ultimo = grupos[grupos.length - 1]
+    if (ultimo && ultimo.edificio === edificio) {
+      ultimo.items.push(item)
+    } else {
+      grupos.push({ edificio, items: [item] })
+    }
+  }
+
+  function abrir() {
+    if (abierto) return
+    setAbierto(true)
+    setConsulta('')
+    const indice = opciones.findIndex((o) => o.id === value)
+    setActivo(indice >= 0 ? indice : 0)
+  }
+
+  function cerrar() {
+    setAbierto(false)
+    setConsulta('')
+  }
+
+  function elegir(item: any) {
+    onChange(item.id)
+    cerrar()
+  }
+
+  // Cerrar al hacer clic fuera
+  useEffect(() => {
+    function alClicarFuera(e: MouseEvent) {
+      if (contenedorRef.current && !contenedorRef.current.contains(e.target as Node)) {
+        cerrar()
+      }
+    }
+    document.addEventListener('mousedown', alClicarFuera)
+    return () => document.removeEventListener('mousedown', alClicarFuera)
+  }, [])
+
+  function alPresionarTecla(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      if (!abierto) {
+        abrir()
+        return
+      }
+      setActivo((a) => Math.min(a + 1, opciones.length - 1))
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setActivo((a) => Math.max(a - 1, 0))
+    } else if (e.key === 'Enter') {
+      if (abierto && opciones[activo]) {
+        e.preventDefault()
+        elegir(opciones[activo])
+      }
+    } else if (e.key === 'Escape') {
+      cerrar()
+    }
+  }
+
+  return (
+    <div ref={contenedorRef} className="relative">
+      <input
+        type="text"
+        role="combobox"
+        aria-expanded={abierto}
+        aria-controls="lista-apartamentos"
+        aria-autocomplete="list"
+        autoComplete="off"
+        placeholder="Escribe el edificio o el apartamento (Ej: 4 o 4-A-PB)"
+        className={`w-full p-2.5 border rounded-lg text-sm bg-white ${
+          error ? 'border-red-400' : 'border-slate-300'
+        }`}
+        value={abierto ? consulta : seleccionado ? etiqueta(seleccionado) : ''}
+        onFocus={abrir}
+        onClick={() => {
+          if (!abierto) abrir()
+        }}
+        onChange={(e) => {
+          const texto = e.target.value
+          setConsulta(texto)
+          setAbierto(true)
+          setActivo(0)
+
+          // Si escribe el identificador exacto, se selecciona solo.
+          const normalizado = normalizarTexto(texto)
+          const compacto = normalizado.replace(/[^a-z0-9]/g, '')
+          const exacto = inmuebles.find((i) => {
+            const identificador = normalizarTexto(String(i.identificador))
+            return (
+              identificador === normalizado ||
+              (compacto.length > 0 &&
+                identificador.replace(/[^a-z0-9]/g, '') === compacto)
+            )
+          })
+          if (exacto) onChange(exacto.id)
+        }}
+        onKeyDown={alPresionarTecla}
+      />
+
+      {abierto && (
+        <div
+          id="lista-apartamentos"
+          role="listbox"
+          className="absolute z-50 mt-1 w-full max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl"
+        >
+          {opciones.length === 0 ? (
+            <p className="px-3 py-3 text-xs text-slate-500">
+              No se encontró ese apartamento.
+            </p>
+          ) : (
+            grupos.map((grupo) => (
+              <div key={grupo.edificio}>
+                <p className="px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-400 bg-slate-50">
+                  Edificio {grupo.edificio}
+                </p>
+                {grupo.items.map((item) => {
+                  const indice = opciones.indexOf(item)
+                  const esActivo = indice === activo
+                  const esElegido = item.id === value
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      aria-selected={esElegido}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onMouseEnter={() => setActivo(indice)}
+                      onClick={() => elegir(item)}
+                      className={`w-full text-left px-3 py-2 text-sm flex items-center justify-between gap-2 ${
+                        esActivo ? 'bg-blue-50 text-blue-900' : 'text-slate-700'
+                      }`}
+                    >
+                      <span>
+                        <strong className="font-semibold">{item.identificador}</strong>
+                        <span className="text-slate-500"> — {item.propietario_nombre}</span>
+                      </span>
+                      {esElegido && <span className="text-emerald-600 font-bold">✓</span>}
+                    </button>
+                  )
+                })}
+              </div>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function AdminPanel() {
   const [condominios, setCondominios] = useState<any[]>([])
   const [condoId, setCondoId] = useState('')
@@ -150,8 +353,15 @@ export default function AdminPanel() {
         .select('*')
         .eq('condominio_id', id)
       if (inmData) {
-        setInmuebles(inmData)
-        cargarRecibosCondo(inmData.map((i) => i.id))
+        const ordenados = inmData
+          .slice()
+          .sort((a, b) =>
+            String(a.identificador).localeCompare(String(b.identificador), 'es', {
+              numeric: true,
+            })
+          )
+        setInmuebles(ordenados)
+        cargarRecibosCondo(ordenados.map((i) => i.id))
       } else {
         setRecibosCondo([])
       }
@@ -750,19 +960,15 @@ export default function AdminPanel() {
             {/* Emitir Nuevo Recibo */}
             <form onSubmit={crearRecibo} noValidate className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-3">
               <h2 className="text-lg font-bold">Emitir Nuevo Recibo</h2>
-              <select 
-                className={`w-full p-2.5 border rounded-lg text-sm bg-white ${errorRecibo.campo === 'inmueble' ? 'border-red-400' : ''}`}
+              <SelectorApartamento
+                inmuebles={inmuebles}
                 value={inmuebleRecibo}
-                onChange={(e) => {
-                  setInmuebleRecibo(e.target.value)
+                error={errorRecibo.campo === 'inmueble'}
+                onChange={(id) => {
+                  setInmuebleRecibo(id)
                   setErrorRecibo({ campo: '', texto: '' })
                 }}
-              >
-                <option value="" disabled>-- Selecciona apartamento --</option>
-                {inmuebles.map(i => (
-                  <option key={i.id} value={i.id}>{i.identificador} - {i.propietario_nombre}</option>
-                ))}
-              </select>
+              />
               {errorRecibo.campo === 'inmueble' && (
                 <p className="text-xs font-medium text-red-600">{errorRecibo.texto}</p>
               )}
