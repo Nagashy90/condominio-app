@@ -7,15 +7,15 @@ import { supabase } from '../lib/supabase'
 // Día límite para reportar el pago de cada mes
 const DIA_LIMITE_PAGO = 16
 
-// TODO: datos bancarios reales del condominio.
-// Mientras "numeroCuenta" esté vacío, el portal muestra un aviso en vez
+// Datos bancarios del condominio (tomados de los recibos oficiales).
+// Si "numeroCuenta" quedara vacío, el portal muestra un aviso en vez
 // de datos falsos, para que nadie transfiera a una cuenta equivocada.
 const DATOS_TRANSFERENCIA = {
-  banco: '',
-  tipoCuenta: '',
-  numeroCuenta: '',
-  rif: '',
-  titular: '',
+  banco: 'Banco Nacional de Crédito (BNC) — 0191',
+  tipoCuenta: 'Cuenta Corriente',
+  numeroCuenta: '0191-0171-11-2100013785',
+  rif: 'J-31393340-6',
+  titular: 'CONJ. RESD. SECTOR LOS RUISEÑORES',
 }
 
 // Fila de datos con botón para copiar al portapapeles
@@ -88,6 +88,7 @@ export default function Home() {
   const [camposAccesoListos, setCamposAccesoListos] = useState(false)
 
   const [condoSeleccionado, setCondoSeleccionado] = useState<any>(null)
+  const [inmueblesUsuario, setInmueblesUsuario] = useState<any[]>([])
   const [inmuebleUsuario, setInmuebleUsuario] = useState<any>(null)
   const [inmuebleId, setInmuebleId] = useState('')
   const [recibos, setRecibos] = useState<any[]>([])
@@ -144,6 +145,7 @@ export default function Home() {
       if (session?.user) {
         cargarDatosPropietario(session.user.id)
       } else {
+        setInmueblesUsuario([])
         setInmuebleUsuario(null)
         setInmuebleId('')
         setCondoSeleccionado(null)
@@ -159,27 +161,64 @@ export default function Home() {
     return () => subscription.unsubscribe()
   }, [])
 
-  // 2. Cargar inmueble y condominio del propietario autenticado
+  // 2. Cargar los inmuebles y el condominio del propietario autenticado
   async function cargarDatosPropietario(userId: string) {
     setCargandoInmueble(true)
     try {
-      const { data: inmueble } = await supabase
-        .from('inmuebles')
-        .select('*, condominios (*)')
+      // Fuente principal: tabla de vínculos (varias cuentas por inmueble y
+      // varios inmuebles por cuenta).
+      const { data, error } = await supabase
+        .from('inmuebles_propietarios')
+        .select('inmuebles(*, condominios(*))')
         .eq('user_id', userId)
-        .maybeSingle()
 
-      if (inmueble) {
-        setInmuebleUsuario(inmueble)
-        setInmuebleId(inmueble.id)
-        setCondoSeleccionado(inmueble.condominios)
-        seleccionarInmueble(inmueble.id)
+      let lista: any[] = []
+
+      if (!error) {
+        // La consulta devuelve filas de vínculo; se extrae el inmueble de cada una.
+        lista = (data || []).map((fila: any) => fila.inmuebles).filter(Boolean)
+      } else {
+        // Compatibilidad mientras no se ejecute la migración 04.
+        const { data: antiguos } = await supabase
+          .from('inmuebles')
+          .select('*, condominios (*)')
+          .eq('user_id', userId)
+        lista = antiguos || []
+      }
+
+      lista.sort((a: any, b: any) =>
+        String(a.identificador).localeCompare(String(b.identificador), 'es', { numeric: true })
+      )
+      setInmueblesUsuario(lista)
+
+      if (lista.length > 0) {
+        elegirInmueble(lista[0])
       } else {
         setInmuebleUsuario(null)
+        setInmuebleId('')
+        setCondoSeleccionado(null)
+        setRecibos([])
       }
     } finally {
       setCargandoInmueble(false)
     }
+  }
+
+  // Cambia el apartamento activo (una cuenta puede tener varios)
+  function elegirInmueble(inmueble: any) {
+    setInmuebleUsuario(inmueble)
+    setInmuebleId(inmueble.id)
+    setCondoSeleccionado(inmueble.condominios)
+    // Al cambiar de apartamento, cerrar cualquier pago a medias
+    setReciboAPagar(null)
+    setAvisoPagoPara(null)
+    setMostrarConfirmacion(false)
+    setReferencia('')
+    setMontoAbonoUsd('')
+    setMensaje('')
+    setErrorMonto('')
+    setErrorReferencia('')
+    seleccionarInmueble(inmueble.id)
   }
 
   async function iniciarSesion(e: React.FormEvent) {
@@ -209,6 +248,11 @@ export default function Home() {
     setMostrarConfirmacion(false)
     setErrorMonto('')
     setErrorReferencia('')
+    setInmueblesUsuario([])
+    setInmuebleUsuario(null)
+    setInmuebleId('')
+    setCondoSeleccionado(null)
+    setRecibos([])
   }
 
   // 3. Cargar recibos cuando se elige un apartamento
@@ -395,11 +439,34 @@ export default function Home() {
           ) : (
             <>
               <div className="mb-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 bg-slate-50 border border-slate-200 px-4 py-3 rounded-xl">
-                <div>
+                <div className="min-w-0">
                   <p className="text-xs text-slate-500">{condoSeleccionado?.nombre}</p>
-                  <p className="text-sm font-bold text-slate-900">
-                    {inmuebleUsuario.identificador} — {inmuebleUsuario.propietario_nombre}
-                  </p>
+                  {inmueblesUsuario.length > 1 ? (
+                    <div className="mt-1">
+                      <label htmlFor="selector-inmueble" className="block text-[11px] font-semibold uppercase tracking-wide text-slate-400 mb-1">
+                        Tus apartamentos
+                      </label>
+                      <select
+                        id="selector-inmueble"
+                        value={inmuebleUsuario?.id || ''}
+                        onChange={(e) => {
+                          const elegido = inmueblesUsuario.find((i) => i.id === e.target.value)
+                          if (elegido) elegirInmueble(elegido)
+                        }}
+                        className="w-full sm:w-auto max-w-full p-2 border border-slate-300 rounded-lg bg-white text-sm font-bold text-slate-900"
+                      >
+                        {inmueblesUsuario.map((i) => (
+                          <option key={i.id} value={i.id}>
+                            {i.identificador} — {i.propietario_nombre}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <p className="text-sm font-bold text-slate-900">
+                      {inmuebleUsuario.identificador} — {inmuebleUsuario.propietario_nombre}
+                    </p>
+                  )}
                 </div>
                 {condoSeleccionado && (
                   <span className="text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 px-3 py-1 rounded-full self-start sm:self-center">
