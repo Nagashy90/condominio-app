@@ -109,10 +109,7 @@ export default function Home() {
   
   // Estados para el formulario de pago
   const [reciboAPagar, setReciboAPagar] = useState<any>(null)
-  const [avisoPagoPara, setAvisoPagoPara] = useState<{
-    monto_usd: number
-    monto_abonado?: number | null
-  } | null>(null)
+  const [avisoPagoPara, setAvisoPagoPara] = useState<any>(null)
   // El condominio solo acepta transferencia bancaria por ahora.
   const metodo: string = 'Transferencia'
   const [referencia, setReferencia] = useState('')
@@ -374,6 +371,9 @@ export default function Home() {
   async function seleccionarInmueble(id: string) {
     setInmuebleId(id)
     if (id) {
+      // Poner al día los intereses de mora antes de mostrarlos.
+      await supabase.rpc('calcular_intereses')
+
       const { data, error } = await supabase
         .from('recibos')
         .select('*')
@@ -389,7 +389,12 @@ export default function Home() {
     e.preventDefault()
     if (!reciboAPagar) return
 
-    const restanteUsd = Math.max(0, Number(reciboAPagar.monto_usd) - Number(reciboAPagar.monto_abonado || 0))
+    const restanteUsd = Math.max(
+      0,
+      Number(reciboAPagar.monto_usd) +
+        Number(reciboAPagar.interes_moratorio || 0) -
+        Number(reciboAPagar.monto_abonado || 0)
+    )
     const abono = Number(montoAbonoUsd)
 
     setErrorMonto('')
@@ -419,7 +424,12 @@ export default function Home() {
     const recibo = avisoPagoPara
     if (!recibo) return
 
-    const restante = Math.max(0, Number(recibo.monto_usd) - Number(recibo.monto_abonado || 0))
+    const restante = Math.max(
+      0,
+      Number(recibo.monto_usd) +
+        Number(recibo.interes_moratorio || 0) -
+        Number(recibo.monto_abonado || 0)
+    )
     setReciboAPagar(recibo)
     setMontoAbonoUsd(restante.toFixed(2))
     setMensaje('')
@@ -679,10 +689,10 @@ export default function Home() {
           (() => {
             const totalPendienteUsd = recibos
               .filter(r => r.estado === 'pendiente')
-              .reduce((acc, r) => acc + Math.max(0, Number(r.monto_usd || 0) - Number(r.monto_abonado || 0)), 0)
+              .reduce((acc, r) => acc + Math.max(0, Number(r.monto_usd || 0) + Number(r.interes_moratorio || 0) - Number(r.monto_abonado || 0)), 0)
             const totalRevisionUsd = recibos
               .filter(r => r.estado === 'en_revision')
-              .reduce((acc, r) => acc + Math.max(0, Number(r.monto_usd || 0) - Number(r.monto_abonado || 0)), 0)
+              .reduce((acc, r) => acc + Math.max(0, Number(r.monto_usd || 0) + Number(r.interes_moratorio || 0) - Number(r.monto_abonado || 0)), 0)
             const mesesRevision = Array.from(new Set(
               recibos
                 .filter(r => r.estado === 'en_revision')
@@ -730,7 +740,9 @@ export default function Home() {
             <h2 className="text-lg font-bold border-b pb-2">Tus Recibos</h2>
             {recibos.map(r => {
               const abonadoUsd = Number(r.monto_abonado || 0)
-              const restanteUsd = Math.max(0, Number(r.monto_usd) - abonadoUsd)
+              const interesUsd = Number(r.interes_moratorio || 0)
+              const totalUsd = Number(r.monto_usd) + interesUsd
+              const restanteUsd = Math.max(0, totalUsd - abonadoUsd)
               const montoBs = formatoMonto(restanteUsd * condoSeleccionado.tasa_bcv)
               const bordeEstado =
                 r.estado === 'pagado'
@@ -745,7 +757,25 @@ export default function Home() {
                     <span className="text-xs font-bold uppercase tracking-wider text-slate-400">{r.mes_anio}</span>
                     <h3 className="font-semibold text-slate-800">{r.concepto}</h3>
                     <p className="text-sm text-slate-600 mt-1">
-                      {abonadoUsd > 0 && r.estado !== 'pagado' ? (
+                      {interesUsd > 0 ? (
+                        <>
+                          Capital: <strong>${formatoMonto(Number(r.monto_usd))}</strong>
+                          <span className="text-slate-400 mx-1.5">|</span>
+                          Intereses de mora: <strong className="text-rose-700">${formatoMonto(interesUsd)}</strong>
+                          <span className="text-slate-400 mx-1.5">|</span>
+                          Total: <strong>${formatoMonto(totalUsd)}</strong>
+                          {abonadoUsd > 0 && (
+                            <>
+                              <span className="text-slate-400 mx-1.5">|</span>
+                              Abonado: <strong className="text-emerald-700">${formatoMonto(abonadoUsd)}</strong>
+                            </>
+                          )}
+                          <span className="text-slate-400 mx-1.5">|</span>
+                          Resta: <strong className="text-rose-700">${formatoMonto(restanteUsd)}</strong>
+                          <span className="text-slate-400 mx-1.5">|</span>
+                          <strong className="text-blue-600">Bs. {montoBs}</strong>
+                        </>
+                      ) : abonadoUsd > 0 && r.estado !== 'pagado' ? (
                         <>
                           Total: <strong>${formatoMonto(Number(r.monto_usd))}</strong>
                           <span className="text-slate-400 mx-1.5">|</span>
@@ -763,6 +793,12 @@ export default function Home() {
                         </>
                       )}
                     </p>
+                    {interesUsd > 0 && (
+                      <p className="mt-1 text-xs font-medium text-rose-700">
+                        Intereses de mora (1% mensual) por atraso desde el{' '}
+                        {formatoFecha(r.fecha_vencimiento) || 'día 16 del mes'}.
+                      </p>
+                    )}
                     {r.estado === 'pendiente' && r.motivo_rechazo && (
                       <p className="mt-2 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
                         <strong>Pago rechazado:</strong> {r.motivo_rechazo}
@@ -828,6 +864,28 @@ export default function Home() {
               )}
             </div>
 
+            {Number(reciboAPagar.interes_moratorio || 0) > 0 && (
+              <div className="p-3 bg-white rounded-lg border border-rose-100 text-xs text-slate-600 space-y-0.5">
+                <p>
+                  Capital: <strong>${formatoMonto(Number(reciboAPagar.monto_usd))}</strong>
+                </p>
+                <p className="text-rose-700">
+                  Intereses de mora (1% mensual):{' '}
+                  <strong>${formatoMonto(Number(reciboAPagar.interes_moratorio))}</strong>
+                </p>
+                <p>
+                  Total a pagar:{' '}
+                  <strong>
+                    ${formatoMonto(
+                      Number(reciboAPagar.monto_usd) +
+                        Number(reciboAPagar.interes_moratorio || 0) -
+                        Number(reciboAPagar.monto_abonado || 0)
+                    )}
+                  </strong>
+                </p>
+              </div>
+            )}
+
             <div>
               <label className="block text-xs font-semibold mb-1">
                 Monto a pagar en USD (puede ser parcial)
@@ -836,7 +894,12 @@ export default function Home() {
                 type="number"
                 step="0.01"
                 min="0.01"
-                max={Math.max(0, Number(reciboAPagar.monto_usd) - Number(reciboAPagar.monto_abonado || 0))}
+                max={Math.max(
+                  0,
+                  Number(reciboAPagar.monto_usd) +
+                    Number(reciboAPagar.interes_moratorio || 0) -
+                    Number(reciboAPagar.monto_abonado || 0)
+                )}
                 className={`w-full p-2.5 border rounded-lg bg-white text-sm ${errorMonto ? 'border-red-400' : ''}`}
                 value={montoAbonoUsd}
                 onChange={(e) => {

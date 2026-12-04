@@ -14,6 +14,43 @@ function normalizarTexto(texto: string) {
     .trim()
 }
 
+const MESES_NUMERO: Record<string, number> = {
+  enero: 1,
+  febrero: 2,
+  marzo: 3,
+  abril: 4,
+  mayo: 5,
+  junio: 6,
+  julio: 7,
+  agosto: 8,
+  septiembre: 9,
+  setiembre: 9,
+  octubre: 10,
+  noviembre: 11,
+  diciembre: 12,
+}
+
+// Calcula el día 16 del mes indicado en "mes_anio".
+// Ej: "Diciembre 2026" -> 2026-12-16; "Saldo al 16/12/2026" -> 2026-12-16.
+function fechaVencimientoDesdeMes(mesAnio: string): string | null {
+  const texto = normalizarTexto(mesAnio)
+
+  const fechaExplicita = texto.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/)
+  if (fechaExplicita) {
+    const [, dia, mes, anio] = fechaExplicita
+    return `${anio}-${mes.padStart(2, '0')}-${dia.padStart(2, '0')}`
+  }
+
+  const partes = texto.split(/\s+/)
+  const anio = partes[partes.length - 1]
+  const numeroMes = MESES_NUMERO[partes[0]]
+  if (numeroMes && /^\d{4}$/.test(anio)) {
+    return `${anio}-${String(numeroMes).padStart(2, '0')}-16`
+  }
+
+  return null
+}
+
 // Selector de apartamento que se puede escribir y agrupa por edificio
 function SelectorApartamento({
   inmuebles,
@@ -367,6 +404,9 @@ export default function AdminPanel() {
         setInmuebles(ordenados)
       }
 
+      // Actualizar los intereses de mora antes de mostrar los pagos
+      await supabase.rpc('calcular_intereses')
+
       cargarPagosPendientes(id)
       sincronizarTasaBcv(id)
     }
@@ -536,7 +576,7 @@ export default function AdminPanel() {
       .select(`
         *,
         recibos (
-          id, mes_anio, monto_usd, monto_abonado,
+          id, mes_anio, monto_usd, monto_abonado, interes_moratorio,
           inmuebles ( id, identificador, propietario_nombre, condominio_id )
         )
       `)
@@ -635,7 +675,10 @@ export default function AdminPanel() {
 
     if (accion === 'aprobado') {
       const pago = pagosPendientes.find(p => p.id === pagoId)
-      const montoTotalUsd = Number(pago?.recibos?.monto_usd || 0)
+      // El total a cubrir incluye los intereses de mora acumulados.
+      const montoTotalUsd =
+        Number(pago?.recibos?.monto_usd || 0) +
+        Number(pago?.recibos?.interes_moratorio || 0)
       const abonadoPrevio = Number(pago?.recibos?.monto_abonado || 0)
       const tasa = Number(tasaBcv) || 1
       // Si el pago guardó su propia tasa/monto en dólares, se usan esos
@@ -708,17 +751,33 @@ export default function AdminPanel() {
       return
     }
 
-    const { data: nuevoRecibo, error } = await supabase
+    const datosRecibo = {
+      inmueble_id: inmuebleRecibo,
+      mes_anio: mesAnio.trim(),
+      concepto: concepto.trim(),
+      monto_usd: monto,
+      estado: 'pendiente',
+    }
+
+    let { data: nuevoRecibo, error } = await supabase
       .from('recibos')
       .insert({
-        inmueble_id: inmuebleRecibo,
-        mes_anio: mesAnio.trim(),
-        concepto: concepto.trim(),
-        monto_usd: monto,
-        estado: 'pendiente'
+        ...datosRecibo,
+        fecha_vencimiento: fechaVencimientoDesdeMes(mesAnio.trim()),
       })
       .select('id')
       .single()
+
+    // Si la migración 09 todavía no se ejecutó, emitir sin la fecha.
+    if (error && /column .* does not exist/i.test(error.message)) {
+      const reintento = await supabase
+        .from('recibos')
+        .insert(datosRecibo)
+        .select('id')
+        .single()
+      nuevoRecibo = reintento.data
+      error = reintento.error
+    }
 
     if (error || !nuevoRecibo) {
       setToast({
