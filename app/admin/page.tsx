@@ -499,7 +499,7 @@ export default function AdminPanel() {
 
     const { data, error } = await supabase
       .from('recibos')
-      .select('*, inmuebles(identificador, propietario_nombre), pagos(count)')
+      .select('*, inmuebles(identificador, propietario_nombre), pagos!recibo_id(count)')
       .in('inmueble_id', ids)
       .order('created_at', { ascending: false })
 
@@ -575,7 +575,7 @@ export default function AdminPanel() {
       .from('pagos')
       .select(`
         *,
-        recibos (
+        recibos!recibo_id (
           *,
           inmuebles ( id, identificador, propietario_nombre, condominio_id )
         )
