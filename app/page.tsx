@@ -673,7 +673,6 @@ export default function Home() {
                   autoComplete="off"
                   readOnly={!camposAccesoListos}
                   onFocus={() => setCamposAccesoListos(true)}
-                  placeholder="propietario@correo.com"
                   className="w-full p-3 border border-slate-300 rounded-xl text-sm"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -688,7 +687,6 @@ export default function Home() {
                   autoComplete="new-password"
                   readOnly={!camposAccesoListos}
                   onFocus={() => setCamposAccesoListos(true)}
-                  placeholder="••••••••"
                   className="w-full p-3 border border-slate-300 rounded-xl text-sm"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -1466,7 +1464,6 @@ export default function Home() {
                     type="password"
                     name="clave-nueva-vecino"
                     autoComplete="new-password"
-                    placeholder="••••••••"
                     className={`w-full p-2.5 border rounded-lg text-sm ${errorClave ? 'border-rose-300' : 'border-slate-300'}`}
                     value={nuevaClave}
                     onChange={(e) => {
@@ -1485,7 +1482,6 @@ export default function Home() {
                     type="password"
                     name="clave-repetida-vecino"
                     autoComplete="new-password"
-                    placeholder="••••••••"
                     className={`w-full p-2.5 border rounded-lg text-sm ${errorClave ? 'border-rose-300' : 'border-slate-300'}`}
                     value={repetirClave}
                     onChange={(e) => {
