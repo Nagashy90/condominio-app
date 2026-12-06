@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { supabase } from '../../lib/supabase'
 import { obtenerPerfil } from '../../lib/auth'
+import { formatearTasa, redondearTasa } from '../../lib/tasa'
 
 // Texto sin acentos y en minúsculas para comparar búsquedas
 function normalizarTexto(texto: string) {
@@ -403,7 +404,7 @@ export default function AdminPanel() {
     setCondoId(id)
     setMensaje('')
     const condo = condominios.find(c => c.id === id)
-    if (condo) setTasaBcv(Number(condo.tasa_bcv).toFixed(2))
+    if (condo) setTasaBcv(formatearTasa(Number(condo.tasa_bcv)))
 
     if (id) {
       // Cargar inmuebles del condominio
@@ -684,7 +685,7 @@ export default function AdminPanel() {
     let { error } = await supabase
       .from('condominios')
       .update({
-        tasa_bcv: Number(tasaBcv),
+        tasa_bcv: redondearTasa(Number(tasaBcv)),
         tasa_actualizada_en: new Date().toISOString(),
         // Al cargarla a mano, el administrador asume que es la del día.
         tasa_fecha_bcv: new Date().toISOString(),
@@ -695,13 +696,13 @@ export default function AdminPanel() {
     if (error && /column .* does not exist/i.test(error.message)) {
       const reintento = await supabase
         .from('condominios')
-        .update({ tasa_bcv: Number(tasaBcv) })
+        .update({ tasa_bcv: redondearTasa(Number(tasaBcv)) })
         .eq('id', condoId)
       error = reintento.error
     }
 
     if (!error) {
-      const tasaFormateada = Number(tasaBcv).toFixed(2)
+      const tasaFormateada = formatearTasa(Number(tasaBcv))
       setTasaBcv(tasaFormateada)
       setMensaje(`Tasa BCV actualizada a Bs. ${tasaFormateada}`)
       cargarCondominios()
@@ -725,7 +726,7 @@ export default function AdminPanel() {
       })
       const data = await res.json()
       if (res.ok && data?.tasa) {
-        const tasaFormateada = Number(data.tasa).toFixed(2)
+        const tasaFormateada = formatearTasa(Number(data.tasa))
         const fechaOficial = data?.fechaActualizacion
           ? new Date(data.fechaActualizacion)
           : null
@@ -1258,7 +1259,7 @@ export default function AdminPanel() {
                         <p className="text-xs text-slate-500">
                           Equivale a <strong>${Number(p.monto_usd).toFixed(2)}</strong>
                           {Number(p.tasa_bcv) > 0 && (
-                            <> a Bs. {Number(p.tasa_bcv).toFixed(2)}</>
+                            <> a Bs. {formatearTasa(Number(p.tasa_bcv))}</>
                           )}
                         </p>
                       )}

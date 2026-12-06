@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { crearClienteConToken } from '@/lib/supabase'
+import { redondearTasa } from '@/lib/tasa'
 
 const BCV_API_URL = 'https://ve.dolarapi.com/v1/dolares/oficial'
 
@@ -17,7 +18,8 @@ async function obtenerTasaOficialBcv() {
   }
 
   return {
-    tasa: Number(tasa.toFixed(2)),
+    // Redondeo normal: el tercer decimal en 5 o más sube el segundo.
+    tasa: redondearTasa(tasa),
     fechaActualizacion: data?.fechaActualizacion ?? null,
   }
 }
