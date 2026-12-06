@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { supabase } from '../lib/supabase'
+import { formatearMonto } from '../lib/formato'
 
 // Día límite para reportar el pago de cada mes
 const DIA_LIMITE_PAGO = 16
@@ -106,7 +107,11 @@ export default function Home() {
   const [inmuebleUsuario, setInmuebleUsuario] = useState<any>(null)
   const [inmuebleId, setInmuebleId] = useState('')
   const [recibos, setRecibos] = useState<any[]>([])
-  
+  const [pagos, setPagos] = useState<any[]>([])
+  const [cargandoPagos, setCargandoPagos] = useState(false)
+  const [tabActiva, setTabActiva] = useState<'pendientes' | 'historial'>('pendientes')
+  const [pagoComprobante, setPagoComprobante] = useState<any>(null)
+
   // Estados para el formulario de pago
   const [reciboAPagar, setReciboAPagar] = useState<any>(null)
   const [avisoPagoPara, setAvisoPagoPara] = useState<any>(null)
@@ -135,12 +140,6 @@ export default function Home() {
   // Evita que un evento de sesión (por ejemplo al volver a la pestaña)
   // recargue los datos y cierre el formulario de pago a medias.
   const datosPropietarioCargados = useRef(false)
-
-  const formatoMonto = (valor: number) =>
-    new Intl.NumberFormat('es-VE', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(valor)
 
   // Fecha y hora en que se actualizó la tasa BCV que se está usando
   const formatoFechaHora = (valor?: string | null) => {
@@ -273,6 +272,9 @@ export default function Home() {
     setMensaje('')
     setErrorMonto('')
     setErrorReferencia('')
+    setTabActiva('pendientes')
+    setPagos([])
+    setPagoComprobante(null)
     seleccionarInmueble(inmueble.id)
   }
 
@@ -314,6 +316,9 @@ export default function Home() {
     setInmuebleId('')
     setCondoSeleccionado(null)
     setRecibos([])
+    setPagos([])
+    setTabActiva('pendientes')
+    setPagoComprobante(null)
   }
 
   // Abre el formulario de cambio de contraseña
@@ -382,8 +387,30 @@ export default function Home() {
         .eq('inmueble_id', id)
         .order('created_at', { ascending: false })
       console.log('Recibos encontrados:', data, 'Error:', error)
-      if (data) setRecibos(data)
+      const lista = data || []
+      if (data) setRecibos(lista)
+      cargarPagos(lista.map((r: any) => r.id))
     }
+  }
+
+  // Carga el historial de pagos de los recibos del apartamento activo.
+  // Se consulta por recibo_id para evitar la relación ambigua
+  // recibos ↔ pagos (pago_reserva_id).
+  async function cargarPagos(reciboIds: string[]) {
+    if (reciboIds.length === 0) {
+      setPagos([])
+      return
+    }
+
+    setCargandoPagos(true)
+    const { data, error } = await supabase
+      .from('pagos')
+      .select('*')
+      .in('recibo_id', reciboIds)
+      .order('created_at', { ascending: false })
+
+    setPagos(error ? [] : data || [])
+    setCargandoPagos(false)
   }
 
   // 4. Validar los datos y pedir confirmación antes de enviar
@@ -535,7 +562,7 @@ export default function Home() {
   // Monto en bolívares que el propietario debe transferir.
   const montoBsPago =
     (Number(montoAbonoUsd) || 0) * Number(condoSeleccionado?.tasa_bcv || 0)
-  const montoBsPagoTexto = formatoMonto(montoBsPago)
+  const montoBsPagoTexto = formatearMonto(montoBsPago)
   // Para copiar se usa sin separador de miles (9343,00) y así se puede
   // pegar directamente en el banco.
   const montoBsPagoParaCopiar = new Intl.NumberFormat('es-VE', {
@@ -576,41 +603,54 @@ export default function Home() {
   }
 
   return (
-    <main className="min-h-screen bg-slate-100 text-slate-800 pb-12">
+    <main className="min-h-screen bg-slate-100 text-slate-800 pb-10">
       {/* Banner superior */}
-      <div
-        className="relative bg-slate-900 bg-cover bg-center text-white"
-        style={{ backgroundImage: "url('/ruisenor.jpg')" }}
-      >
+      <header className="relative w-full overflow-hidden bg-slate-900 text-white">
+        <div
+          className="absolute inset-0 bg-cover bg-center"
+          style={{ backgroundImage: "url('/ruisenor.jpg')" }}
+        />
         <div className="absolute inset-0 bg-gradient-to-r from-slate-950/75 via-slate-900/55 to-emerald-950/30" />
-        <div className="relative max-w-2xl mx-auto px-4 py-10 md:py-14 flex items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl md:text-3xl font-bold tracking-tight drop-shadow-md">
+
+        <div className="relative z-10 max-w-3xl mx-auto px-4 sm:px-6 pt-8 pb-20 sm:pt-10 sm:pb-24 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="space-y-1">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight drop-shadow-sm">
               Condominio Los Ruiseñores
             </h1>
-            <p className="text-sm text-blue-100/85 mt-1">Consulta y paga tu recibo en línea</p>
+            <p className="text-sm text-slate-200/95 font-medium drop-shadow-sm">
+              Consulta y paga tu recibo en línea
+            </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {user && (
-              <button
-                onClick={cerrarSesion}
-                className="text-xs font-semibold text-white bg-white/10 hover:bg-white/20 border border-white/20 px-3.5 py-2 rounded-xl transition backdrop-blur-sm"
-              >
-                Cerrar sesión
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={abrirCambioClave}
+                  className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/25 text-white text-xs font-semibold transition"
+                >
+                  Cambiar contraseña
+                </button>
+                <button
+                  onClick={cerrarSesion}
+                  className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/25 text-white text-xs font-semibold transition"
+                >
+                  Cerrar sesión
+                </button>
+              </>
             )}
             <a
               href="/admin"
-              className="text-xs font-semibold text-white bg-white/10 hover:bg-white/20 border border-white/20 px-3.5 py-2 rounded-xl transition backdrop-blur-sm"
+              className="px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/25 text-white text-xs font-semibold transition"
             >
               Panel Admin
             </a>
           </div>
         </div>
-      </div>
+      </header>
 
-      <div className="max-w-2xl mx-auto px-4 -mt-4">
-        <div className="bg-white rounded-2xl shadow-md border border-slate-200 p-5 md:p-8">
+      <div className="max-w-3xl mx-auto px-4 -mt-12 relative z-20 pb-8">
+        <div className="bg-white rounded-2xl shadow-lg border border-slate-200/80 p-5 sm:p-7 space-y-5">
           {cargandoAuth ? (
             <p className="text-center text-sm text-slate-500 py-8">Cargando sesión...</p>
           ) : !user ? (
@@ -670,11 +710,14 @@ export default function Home() {
             </div>
           ) : (
             <>
-              <div className="mb-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 bg-slate-50 border border-slate-200 px-4 py-3 rounded-xl">
-                <div className="min-w-0">
-                  <p className="text-xs text-slate-500">{condoSeleccionado?.nombre}</p>
+              {/* Datos del apartamento y tasa BCV */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-50/90 border border-slate-200/80 rounded-xl p-4">
+                <div className="min-w-0 space-y-1">
+                  <div className="text-xs font-medium text-slate-500 uppercase tracking-wide">
+                    {condoSeleccionado?.nombre}
+                  </div>
                   {inmueblesUsuario.length > 1 ? (
-                    <div className="mt-1">
+                    <div className="pt-0.5">
                       <label htmlFor="selector-inmueble" className="block text-[11px] font-semibold uppercase tracking-wide text-slate-400 mb-1">
                         Tus apartamentos
                       </label>
@@ -695,224 +738,351 @@ export default function Home() {
                       </select>
                     </div>
                   ) : (
-                    <p className="text-sm font-bold text-slate-900">
+                    <div className="text-sm sm:text-base font-bold text-slate-900 break-words">
                       {inmuebleUsuario.identificador} — {inmuebleUsuario.propietario_nombre}
-                    </p>
+                    </div>
                   )}
                 </div>
-                <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-                  {condoSeleccionado && (
-                    <span className="flex flex-col leading-tight text-xs bg-emerald-50 text-emerald-800 border border-emerald-200 px-3 py-1.5 rounded-xl">
-                      <span className="font-semibold">
-                        Tasa BCV: Bs. {formatoMonto(Number(condoSeleccionado.tasa_bcv))}
-                      </span>
-                      <span className="text-[10px] font-medium text-emerald-700 mt-0.5">
-                        {formatoFecha(condoSeleccionado.tasa_fecha_bcv)
-                          ? `Tasa oficial del ${formatoFecha(condoSeleccionado.tasa_fecha_bcv)}`
-                          : formatoFechaHora(condoSeleccionado.tasa_actualizada_en)
-                            ? `Actualizada: ${formatoFechaHora(condoSeleccionado.tasa_actualizada_en)}`
-                            : 'Fecha de actualización no registrada'}
-                      </span>
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={abrirCambioClave}
-                    className="text-xs font-semibold text-blue-700 bg-white border border-slate-200 hover:bg-blue-50 px-3 py-1.5 rounded-full transition"
-                  >
-                    Cambiar contraseña
-                  </button>
-                </div>
+
+                {condoSeleccionado && (
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-2.5 sm:text-right shrink-0">
+                    <div className="text-sm font-bold text-emerald-800 tabular-nums">
+                      Tasa BCV: Bs. {formatearMonto(Number(condoSeleccionado.tasa_bcv))}
+                    </div>
+                    <div className="text-xs text-emerald-700 mt-0.5">
+                      {formatoFecha(condoSeleccionado.tasa_fecha_bcv)
+                        ? `Tasa oficial del ${formatoFecha(condoSeleccionado.tasa_fecha_bcv)}`
+                        : formatoFechaHora(condoSeleccionado.tasa_actualizada_en)
+                          ? `Actualizada: ${formatoFechaHora(condoSeleccionado.tasa_actualizada_en)}`
+                          : 'Fecha de actualización no registrada'}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Pestañas: deudas por pagar e historial */}
+              <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
+                <button
+                  type="button"
+                  onClick={() => setTabActiva('pendientes')}
+                  className={`px-4 py-2 rounded-xl text-sm font-semibold transition flex items-center gap-2 ${
+                    tabActiva === 'pendientes'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <span>Por Pagar</span>
+                  <span className={`px-2 py-0.5 text-xs rounded-full tabular-nums ${tabActiva === 'pendientes' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'}`}>
+                    {recibos.filter((r) => r.estado === 'pendiente').length}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTabActiva('historial')}
+                  className={`px-4 py-2 rounded-xl text-sm font-semibold transition flex items-center gap-2 ${
+                    tabActiva === 'historial'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <span>Historial de Pagos</span>
+                  <span className={`px-2 py-0.5 text-xs rounded-full tabular-nums ${tabActiva === 'historial' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'}`}>
+                    {pagos.length}
+                  </span>
+                </button>
               </div>
 
         {mensaje && (
-          <div ref={mensajeRef} className="mb-6 p-4 bg-green-50 border border-green-200 text-green-700 rounded-xl text-sm font-medium">
+          <div ref={mensajeRef} className="p-4 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-sm font-medium">
             {mensaje}
           </div>
         )}
 
-        {/* Resumen de Saldo del Propietario */}
-        {inmuebleId && condoSeleccionado && (
-          (() => {
-            const totalPendienteUsd = recibos
-              .filter(r => r.estado === 'pendiente')
-              .reduce((acc, r) => acc + Math.max(0, Number(r.monto_usd || 0) + Number(r.interes_moratorio || 0) - Number(r.monto_abonado || 0)), 0)
-            const totalRevisionUsd = recibos
-              .filter(r => r.estado === 'en_revision')
-              .reduce((acc, r) => acc + Math.max(0, Number(r.monto_usd || 0) + Number(r.interes_moratorio || 0) - Number(r.monto_abonado || 0)), 0)
-            const mesesRevision = Array.from(new Set(
-              recibos
-                .filter(r => r.estado === 'en_revision')
-                .map(r => r.mes_anio || r.concepto || 'Recibo')
-            ))
-            const totalPendienteBs = formatoMonto(totalPendienteUsd * Number(condoSeleccionado.tasa_bcv))
+        {tabActiva === 'pendientes' && (
+          <>
+            {/* Resumen de Saldo del Propietario */}
+            {inmuebleId && condoSeleccionado && (
+              (() => {
+                const totalPendienteUsd = recibos
+                  .filter(r => r.estado === 'pendiente')
+                  .reduce((acc, r) => acc + Math.max(0, Number(r.monto_usd || 0) + Number(r.interes_moratorio || 0) - Number(r.monto_abonado || 0)), 0)
+                const totalRevisionUsd = recibos
+                  .filter(r => r.estado === 'en_revision')
+                  .reduce((acc, r) => acc + Math.max(0, Number(r.monto_usd || 0) + Number(r.interes_moratorio || 0) - Number(r.monto_abonado || 0)), 0)
+                const mesesRevision = Array.from(new Set(
+                  recibos
+                    .filter(r => r.estado === 'en_revision')
+                    .map(r => r.mes_anio || r.concepto || 'Recibo')
+                ))
+                const totalPendienteBs = formatearMonto(totalPendienteUsd * Number(condoSeleccionado.tasa_bcv))
+                const saldoFavor = Number(inmuebleUsuario?.saldo_favor || 0)
 
-            return (
-              <div className={`mb-6 p-4 rounded-xl border ${totalPendienteUsd > 0 ? 'bg-rose-50 border-rose-200' : 'bg-emerald-50 border-emerald-200'}`}>
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                      Tu Saldo Pendiente
-                    </p>
-                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                      <span className={`text-2xl font-bold ${totalPendienteUsd > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
-                        ${formatoMonto(totalPendienteUsd)}
-                      </span>
-                      <span className="text-sm font-semibold text-slate-600 whitespace-nowrap">
-                        (Bs. {totalPendienteBs})
-                      </span>
-                    </div>
-                    <p className="flex items-start gap-1.5 mt-1.5 text-[11px] font-medium text-slate-600">
-                      <span aria-hidden="true" className="shrink-0 font-bold text-blue-600">i</span>
-                      Monto en bolívares calculado a la tasa del día
-                    </p>
-                    {Number(inmuebleUsuario?.saldo_favor || 0) > 0 && (
-                      <p className="mt-1.5 text-xs font-semibold text-emerald-700">
-                        Saldo a favor: ${formatoMonto(Number(inmuebleUsuario.saldo_favor))}
+                return (
+                  <div className={`rounded-xl border p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${totalPendienteUsd > 0 ? 'bg-rose-50/90 border-rose-200/90' : 'bg-emerald-50/90 border-emerald-200'}`}>
+                    <div className="space-y-1">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+                        {totalPendienteUsd > 0
+                          ? 'Tu saldo pendiente'
+                          : mesesRevision.length > 0
+                            ? 'Estado de cuenta'
+                            : '¡Estás al día!'}
                       </p>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <span className={`text-3xl font-extrabold tabular-nums ${totalPendienteUsd > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                          ${formatearMonto(totalPendienteUsd)}
+                        </span>
+                        <span className="text-sm font-semibold text-slate-700 tabular-nums">
+                          {totalPendienteUsd > 0
+                            ? `(Bs. ${totalPendienteBs})`
+                            : mesesRevision.length > 0
+                              ? 'Pagos en validación administrativa'
+                              : 'Sin deuda pendiente'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 flex items-center gap-1.5 pt-0.5">
+                        <span aria-hidden="true" className="w-1 h-3.5 bg-blue-600 rounded-full inline-block" />
+                        Monto en bolívares calculado a la tasa oficial BCV del día
+                      </p>
+                      {saldoFavor > 0 && (
+                        <p className="text-xs font-semibold text-emerald-700">
+                          Saldo a favor: ${formatearMonto(saldoFavor)}
+                        </p>
+                      )}
+                      {totalPendienteUsd > 0 && mesesRevision.length > 0 && (
+                        <span className="inline-block text-xs font-semibold bg-amber-100 text-amber-800 px-3 py-1.5 rounded-lg">
+                          En revisión: {mesesRevision.join(', ')}
+                          {totalRevisionUsd > 0 && ` — $${formatearMonto(totalRevisionUsd)}`}
+                        </span>
+                      )}
+                    </div>
                     {totalPendienteUsd > 0 && (
                       <button
                         type="button"
                         onClick={iniciarPagoTotal}
-                        className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition"
+                        className="bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm px-5 py-3 rounded-xl shadow-sm transition shrink-0 tabular-nums"
                       >
-                        Pagar todas mis deudas (${formatoMonto(totalPendienteUsd)})
+                        Pagar todas mis deudas (${formatearMonto(totalPendienteUsd)})
                       </button>
                     )}
-                    {mesesRevision.length > 0 && (
-                      <span className="text-xs font-semibold bg-amber-100 text-amber-800 px-3 py-1.5 rounded-lg text-left">
-                        En revisión: {mesesRevision.join(', ')}
-                        {totalRevisionUsd > 0 && ` — $${formatoMonto(totalRevisionUsd)}`}
-                      </span>
-                    )}
                   </div>
-                </div>
+                )
+              })()
+            )}
+
+            {/* Lista de Recibos */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                <h2 className="text-base font-bold text-slate-900">Tus Recibos</h2>
+                <span className="text-xs text-slate-500">Reporta el pago de cada recibo</span>
               </div>
-            )
-          })()
+
+              {recibos.length === 0 ? (
+                <p className="text-sm text-slate-500 py-2">No tienes recibos registrados.</p>
+              ) : (
+                <div className="space-y-3">
+                  {recibos.map(r => {
+                    const abonadoUsd = Number(r.monto_abonado || 0)
+                    const interesUsd = Number(r.interes_moratorio || 0)
+                    const totalUsd = Number(r.monto_usd) + interesUsd
+                    const restanteUsd = Math.max(0, totalUsd - abonadoUsd)
+                    const esPagado = r.estado === 'pagado'
+                    const esRevision = r.estado === 'en_revision'
+                    const montoVisible = esPagado || esRevision ? totalUsd : restanteUsd
+                    const montoBs = formatearMonto(montoVisible * Number(condoSeleccionado.tasa_bcv))
+                    const bordeEstado =
+                      esPagado
+                        ? 'border-l-emerald-500'
+                        : esRevision
+                          ? 'border-l-amber-500'
+                          : 'border-l-rose-500'
+                    const estadoBadge = esPagado
+                      ? { texto: 'Pagado', clase: 'bg-emerald-50 text-emerald-700 border border-emerald-200' }
+                      : esRevision
+                        ? { texto: 'En revisión', clase: 'bg-amber-50 text-amber-700 border border-amber-200' }
+                        : { texto: 'Pendiente', clase: 'bg-rose-50 text-rose-700 border border-rose-200' }
+
+                    return (
+                      <div key={r.id} className={`bg-white border border-slate-200 border-l-4 ${bordeEstado} rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm`}>
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">{r.mes_anio}</span>
+                            <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${estadoBadge.clase}`}>
+                              {estadoBadge.texto}
+                            </span>
+                          </div>
+                          <div className="text-base font-bold text-slate-900">{r.concepto}</div>
+                          <div className="text-sm text-slate-600 tabular-nums">
+                            Monto: <strong className="text-slate-900">${formatearMonto(montoVisible)}</strong>
+                            <span className="text-slate-300 mx-1">|</span>
+                            <span className="font-semibold text-blue-700">Bs. {montoBs}</span>
+                          </div>
+                          {interesUsd > 0 && (
+                            <div className="text-xs text-slate-500 tabular-nums">
+                              Capital: <strong>${formatearMonto(Number(r.monto_usd))}</strong>
+                              <span className="text-slate-300 mx-1">+</span>
+                              Mora: <strong className="text-rose-700">${formatearMonto(interesUsd)}</strong>
+                              <span className="text-slate-300 mx-1">=</span>
+                              Total: <strong>${formatearMonto(totalUsd)}</strong>
+                            </div>
+                          )}
+                          {abonadoUsd > 0 && !esPagado && (
+                            <div className="text-xs text-slate-500 tabular-nums">
+                              Abonado: <strong className="text-emerald-700">${formatearMonto(abonadoUsd)}</strong>
+                              <span className="text-slate-300 mx-1">·</span>
+                              Resta: <strong className="text-rose-700">${formatearMonto(restanteUsd)}</strong>
+                            </div>
+                          )}
+                          {interesUsd > 0 && (
+                            <p className="text-xs font-medium text-rose-700">
+                              Intereses de mora (1% mensual) por atraso desde el{' '}
+                              {formatoFecha(r.fecha_vencimiento) || 'día 16 del mes'}.
+                            </p>
+                          )}
+                          {r.estado === 'pendiente' && r.motivo_rechazo && (
+                            <p className="mt-1 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                              <strong>Pago rechazado:</strong> {r.motivo_rechazo}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="shrink-0 flex flex-col items-stretch sm:items-end gap-2">
+                          {r.detalle_path && (
+                            <button
+                              type="button"
+                              onClick={() => abrirReciboDetalle(r.detalle_path)}
+                              className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 px-4 py-2 rounded-xl text-sm font-semibold whitespace-nowrap transition"
+                            >
+                              {esArchivoWord(r.detalle_nombre, r.detalle_tipo)
+                                ? 'Descargar recibo detallado'
+                                : 'Ver recibo detallado'}
+                            </button>
+                          )}
+                          {r.estado === 'pendiente' && (
+                            <button
+                              onClick={() => setAvisoPagoPara(r)}
+                              className="bg-blue-50 border border-blue-200 hover:bg-blue-100 text-blue-700 px-4 py-2.5 rounded-xl text-sm font-semibold whitespace-nowrap transition"
+                            >
+                              Reportar Pago
+                            </button>
+                          )}
+                          {esRevision && (
+                            <span className="text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-3.5 py-2 rounded-xl text-center">
+                              Validando pago
+                            </span>
+                          )}
+                          {esPagado && (
+                            <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3.5 py-2 rounded-xl text-center">
+                              Pagado
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </>
         )}
 
-        {/* Lista de Recibos */}
-        {recibos.length > 0 && (
-          <div className="space-y-4">
-            <h2 className="text-lg font-bold border-b pb-2">Tus Recibos</h2>
-            {recibos.map(r => {
-              const abonadoUsd = Number(r.monto_abonado || 0)
-              const interesUsd = Number(r.interes_moratorio || 0)
-              const totalUsd = Number(r.monto_usd) + interesUsd
-              const restanteUsd = Math.max(0, totalUsd - abonadoUsd)
-              const montoBs = formatoMonto(restanteUsd * condoSeleccionado.tasa_bcv)
-              const bordeEstado =
-                r.estado === 'pagado'
-                  ? 'border-l-4 border-l-emerald-500'
-                  : r.estado === 'en_revision'
-                    ? 'border-l-4 border-l-amber-500'
-                    : 'border-l-4 border-l-rose-500'
+        {/* Historial de pagos */}
+        {tabActiva === 'historial' && (
+          <section className="space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+              <h2 className="text-base font-bold text-slate-900">Pagos Reportados y Aprobados</h2>
+              <span className="text-xs text-slate-500">Ver comprobante</span>
+            </div>
 
-              return (
-                <div key={r.id} className={`p-4 border border-slate-200 ${bordeEstado} rounded-xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white shadow-xs`}>
-                  <div>
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-400">{r.mes_anio}</span>
-                    <h3 className="font-semibold text-slate-800">{r.concepto}</h3>
-                    <p className="text-sm text-slate-600 mt-1">
-                      {interesUsd > 0 ? (
-                        <>
-                          Capital: <strong>${formatoMonto(Number(r.monto_usd))}</strong>
-                          <span className="text-slate-400 mx-1.5">|</span>
-                          Intereses de mora: <strong className="text-rose-700">${formatoMonto(interesUsd)}</strong>
-                          <span className="text-slate-400 mx-1.5">|</span>
-                          Total: <strong>${formatoMonto(totalUsd)}</strong>
-                          {abonadoUsd > 0 && (
-                            <>
-                              <span className="text-slate-400 mx-1.5">|</span>
-                              Abonado: <strong className="text-emerald-700">${formatoMonto(abonadoUsd)}</strong>
-                            </>
-                          )}
-                          <span className="text-slate-400 mx-1.5">|</span>
-                          Resta: <strong className="text-rose-700">${formatoMonto(restanteUsd)}</strong>
-                          <span className="text-slate-400 mx-1.5">|</span>
-                          <strong className="text-blue-600">Bs. {montoBs}</strong>
-                        </>
-                      ) : abonadoUsd > 0 && r.estado !== 'pagado' ? (
-                        <>
-                          Total: <strong>${formatoMonto(Number(r.monto_usd))}</strong>
-                          <span className="text-slate-400 mx-1.5">|</span>
-                          Abonado: <strong className="text-emerald-700">${formatoMonto(abonadoUsd)}</strong>
-                          <span className="text-slate-400 mx-1.5">|</span>
-                          Resta: <strong className="text-rose-700">${formatoMonto(restanteUsd)}</strong>
-                          <span className="text-slate-400 mx-1.5">|</span>
-                          <strong className="text-blue-600">Bs. {montoBs}</strong>
-                        </>
-                      ) : (
-                        <>
-                          Monto: <strong className="text-slate-900">${r.monto_usd}</strong>
-                          <span className="text-slate-400 mx-2">|</span>
-                          <strong className="text-blue-600">Bs. {montoBs}</strong>
-                        </>
-                      )}
-                    </p>
-                    {interesUsd > 0 && (
-                      <p className="mt-1 text-xs font-medium text-rose-700">
-                        Intereses de mora (1% mensual) por atraso desde el{' '}
-                        {formatoFecha(r.fecha_vencimiento) || 'día 16 del mes'}.
-                      </p>
-                    )}
-                    {r.estado === 'pendiente' && r.motivo_rechazo && (
-                      <p className="mt-2 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
-                        <strong>Pago rechazado:</strong> {r.motivo_rechazo}
-                      </p>
-                    )}
-                  </div>
+            {cargandoPagos ? (
+              <p className="text-sm text-slate-500 py-2">Cargando historial...</p>
+            ) : pagos.length === 0 ? (
+              <p className="text-sm text-slate-500 py-2">Aún no tienes pagos reportados.</p>
+            ) : (
+              <div className="space-y-3">
+                {pagos.map((p) => {
+                  const recibo = recibos.find((r) => r.id === p.recibo_id)
+                  const usd = Number(p.monto_usd) > 0
+                    ? Number(p.monto_usd)
+                    : Number(p.tasa_bcv) > 0
+                      ? Number(p.monto_pagado) / Number(p.tasa_bcv)
+                      : 0
+                  const bs = p.moneda === 'VES'
+                    ? Number(p.monto_pagado)
+                    : usd * Number(p.tasa_bcv || condoSeleccionado?.tasa_bcv || 0)
+                  const esAprobado = p.estado === 'aprobado'
+                  const esRechazado = p.estado === 'rechazado'
+                  const estadoTexto = esAprobado ? 'Aprobado' : esRechazado ? 'Rechazado' : 'En revisión'
+                  const estadoClase = esAprobado
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : esRechazado
+                      ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                      : 'bg-amber-50 text-amber-700 border border-amber-200'
 
-                  <div className="shrink-0 flex flex-col items-stretch sm:items-end gap-2">
-                    {r.detalle_path && (
-                      <button
-                        type="button"
-                        onClick={() => abrirReciboDetalle(r.detalle_path)}
-                        className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition"
-                      >
-                        {esArchivoWord(r.detalle_nombre, r.detalle_tipo)
-                          ? 'Descargar recibo detallado'
-                          : 'Ver recibo detallado'}
-                      </button>
-                    )}
-                    {r.estado === 'pendiente' && (
-                      <button 
-                        onClick={() => setAvisoPagoPara(r)}
-                        className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition"
-                      >
-                        Reportar Pago
-                      </button>
-                    )}
-                    {r.estado === 'en_revision' && (
-                      <span className="bg-amber-100 text-amber-800 px-3 py-1 rounded-full text-xs font-semibold">
-                        En revisión
-                      </span>
-                    )}
-                    {r.estado === 'pagado' && (
-                      <span className="bg-green-100 text-green-800 px-3 py-1 rounded-full text-xs font-semibold">
-                        Pagado
-                      </span>
-                    )}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
+                  return (
+                    <div key={p.id} className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-semibold text-slate-500">{formatoFecha(p.created_at)}</span>
+                          <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${estadoClase}`}>
+                            {estadoTexto}
+                          </span>
+                        </div>
+                        <div className="text-sm font-bold text-slate-900 break-words">
+                          {recibo?.concepto || 'Pago reportado'}
+                          {recibo?.mes_anio ? ` — ${recibo.mes_anio}` : ''}
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {p.metodo || 'Transferencia'}
+                          {p.referencia ? ` · Ref. ${p.referencia}` : ''}
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between sm:justify-end gap-3">
+                        <div className="text-right tabular-nums">
+                          <div className="text-sm font-bold text-slate-900">${formatearMonto(usd)}</div>
+                          <div className="text-xs text-slate-500">Bs. {formatearMonto(bs)}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setPagoComprobante(p)}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 transition"
+                        >
+                          Ver
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </section>
         )}
 
         {/* Modal / Formulario de Reporte de Pago */}
         {reciboAPagar && (
-          <form ref={formPagoRef} onSubmit={solicitarConfirmacion} noValidate className="scroll-mt-6 mt-8 p-5 border-2 border-blue-100 bg-blue-50/50 rounded-xl space-y-4">
-            <h3 className="font-bold text-blue-900">
-              {pagoTotal
-                ? 'Pagar todas mis deudas'
-                : `Reportar Pago: ${reciboAPagar.mes_anio}`}
-            </h3>
-            <div className="p-3 bg-white rounded-lg border border-blue-100 text-xs text-slate-600 space-y-1">
+          <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto">
+            <form ref={formPagoRef} onSubmit={solicitarConfirmacion} noValidate className="w-full max-w-md bg-white rounded-2xl shadow-xl p-5 space-y-4 my-8 max-h-[92vh] overflow-y-auto">
+              <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                <div>
+                  <h3 className="font-bold text-slate-900">
+                    {pagoTotal
+                      ? 'Pagar todas mis deudas'
+                      : `Reportar Pago: ${reciboAPagar.mes_anio}`}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">Transferencia bancaria</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReciboAPagar(null)
+                    setPagoTotal(false)
+                  }}
+                  aria-label="Cerrar"
+                  className="shrink-0 p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 text-xl leading-none"
+                >
+                  ×
+                </button>
+              </div>
+            <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs text-slate-600 space-y-1">
               <p><strong>Datos para transferir:</strong></p>
               {DATOS_TRANSFERENCIA.numeroCuenta ? (
                 <div className="space-y-2.5 pt-1">
@@ -935,7 +1105,7 @@ export default function Home() {
                 <p>
                   Total de tus deudas:{' '}
                   <strong>
-                    ${formatoMonto(
+                    ${formatearMonto(
                       recibos
                         .filter((x) => x.estado === 'pendiente')
                         .reduce(
@@ -957,16 +1127,16 @@ export default function Home() {
               Number(reciboAPagar.interes_moratorio || 0) > 0 && (
                 <div className="p-3 bg-white rounded-lg border border-rose-100 text-xs text-slate-600 space-y-0.5">
                   <p>
-                    Capital: <strong>${formatoMonto(Number(reciboAPagar.monto_usd))}</strong>
+                    Capital: <strong>${formatearMonto(Number(reciboAPagar.monto_usd))}</strong>
                   </p>
                   <p className="text-rose-700">
                     Intereses de mora (1% mensual):{' '}
-                    <strong>${formatoMonto(Number(reciboAPagar.interes_moratorio))}</strong>
+                    <strong>${formatearMonto(Number(reciboAPagar.interes_moratorio))}</strong>
                   </p>
                   <p>
                     Total a pagar:{' '}
                     <strong>
-                      ${formatoMonto(
+                      ${formatearMonto(
                         Number(reciboAPagar.monto_usd) +
                           Number(reciboAPagar.interes_moratorio || 0) -
                           Number(reciboAPagar.monto_abonado || 0)
@@ -1059,7 +1229,8 @@ export default function Home() {
                 Cancelar
               </button>
             </div>
-          </form>
+            </form>
+          </div>
         )}
 
         {/* Aviso de fecha límite antes de reportar el pago */}
@@ -1117,7 +1288,7 @@ export default function Home() {
               </div>
 
               <div className="text-xs bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1 text-slate-600">
-                <p><span className="font-semibold">Monto:</span> ${formatoMonto(Number(montoAbonoUsd) || 0)}</p>
+                <p><span className="font-semibold">Monto:</span> ${formatearMonto(Number(montoAbonoUsd) || 0)}</p>
                 <p><span className="font-semibold">Método:</span> Transferencia bancaria</p>
                 <p><span className="font-semibold">Referencia:</span> {referencia}</p>
               </div>
@@ -1146,6 +1317,93 @@ export default function Home() {
             </div>
           </div>
         )}
+        {/* Comprobante de un pago del historial */}
+        {pagoComprobante && (() => {
+          const p = pagoComprobante
+          const recibo = recibos.find((r) => r.id === p.recibo_id)
+          const usd = Number(p.monto_usd) > 0
+            ? Number(p.monto_usd)
+            : Number(p.tasa_bcv) > 0
+              ? Number(p.monto_pagado) / Number(p.tasa_bcv)
+              : 0
+          const bs = p.moneda === 'VES'
+            ? Number(p.monto_pagado)
+            : usd * Number(p.tasa_bcv || condoSeleccionado?.tasa_bcv || 0)
+          const esAprobado = p.estado === 'aprobado'
+          const esRechazado = p.estado === 'rechazado'
+          const estadoTexto = esAprobado ? 'Aprobado' : esRechazado ? 'Rechazado' : 'En revisión'
+          const estadoClase = esAprobado
+            ? 'text-emerald-700'
+            : esRechazado
+              ? 'text-rose-700'
+              : 'text-amber-700'
+
+          return (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true">
+              <div className="w-full max-w-sm bg-white rounded-2xl shadow-xl p-5 space-y-4">
+                <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                  <div>
+                    <h3 className="font-bold text-slate-900">Comprobante de pago</h3>
+                    <p className="text-xs text-slate-500 mt-0.5">Reporte #{String(p.id).slice(0, 8)}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPagoComprobante(null)}
+                    aria-label="Cerrar"
+                    className="shrink-0 text-slate-400 hover:text-slate-700 text-xl leading-none px-1"
+                  >
+                    ×
+                  </button>
+                </div>
+
+                <div className="space-y-2 bg-slate-50 p-3.5 rounded-xl border border-slate-200 text-xs">
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-500">Apartamento</span>
+                    <span className="font-semibold text-slate-900 text-right">
+                      {inmuebleUsuario?.identificador} ({condoSeleccionado?.nombre})
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-500">Concepto</span>
+                    <span className="font-semibold text-slate-900 text-right">
+                      {recibo?.concepto || 'Pago reportado'}
+                      {recibo?.mes_anio ? ` — ${recibo.mes_anio}` : ''}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-500">Método / Ref.</span>
+                    <span className="font-semibold text-slate-900 text-right">
+                      {p.metodo || 'Transferencia'}{p.referencia ? ` (${p.referencia})` : ''}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-500">Fecha</span>
+                    <span className="font-semibold text-slate-900 text-right">{formatoFecha(p.created_at)}</span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-500">Monto</span>
+                    <span className="font-bold text-slate-900 text-right">
+                      ${formatearMonto(usd)} (Bs. {formatearMonto(bs)})
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-slate-500">Estado</span>
+                    <span className={`font-semibold ${estadoClase}`}>{estadoTexto}</span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setPagoComprobante(null)}
+                  className="w-full bg-slate-900 hover:bg-slate-800 text-white py-2.5 rounded-xl text-sm font-semibold transition"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          )
+        })()}
+
         {/* Ventana de cambio de contraseña */}
         {mostrarCambioClave && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-labelledby="titulo-cambio-clave">
@@ -1263,7 +1521,7 @@ export default function Home() {
           )}
         </div>
       </div>
-      <footer className="max-w-2xl mx-auto px-4 pb-6 text-center text-xs text-slate-500">
+      <footer className="max-w-3xl mx-auto px-4 pb-6 text-center text-xs text-slate-500">
         <Link href="/privacidad" className="hover:underline">Política de privacidad</Link>
         <span className="mx-2">·</span>
         <Link href="/admin" className="hover:underline">Administración</Link>

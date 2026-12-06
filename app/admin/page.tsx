@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { supabase } from '../../lib/supabase'
 import { obtenerPerfil } from '../../lib/auth'
 import { formatearTasa, redondearTasa } from '../../lib/tasa'
+import { formatearMonto } from '../../lib/formato'
 
 // Texto sin acentos y en minúsculas para comparar búsquedas
 function normalizarTexto(texto: string) {
@@ -253,6 +254,7 @@ export default function AdminPanel() {
   const [inmuebles, setInmuebles] = useState<any[]>([])
   const [subiendoDetalle, setSubiendoDetalle] = useState(false)
   const [archivoNuevoRecibo, setArchivoNuevoRecibo] = useState<File | null>(null)
+  const [vistaPreviaArchivo, setVistaPreviaArchivo] = useState<string | null>(null)
   const archivoNuevoReciboRef = useRef<HTMLInputElement>(null)
 
   // Eliminar recibos
@@ -353,7 +355,9 @@ export default function AdminPanel() {
     setMotivoRechazoInput('')
     setInmuebleRecibo('')
     setMontoUsd('')
+    setArchivoNuevoRecibo(null)
     setErrorRecibo({ campo: '', texto: '' })
+    if (archivoNuevoReciboRef.current) archivoNuevoReciboRef.current.value = ''
     setMostrarEliminarRecibos(false)
     setMostrarRevertirPago(false)
     setPagoARevertir(null)
@@ -653,7 +657,7 @@ export default function AdminPanel() {
     setToast({
       id: Date.now(),
       tipo: 'exito',
-      texto: `Pago revertido. Las deudas volvieron a su estado anterior${saldoFavor > 0 ? ` y el saldo a favor quedó en $${saldoFavor.toFixed(2)}` : ''}.`,
+      texto: `Pago revertido. Las deudas volvieron a su estado anterior${saldoFavor > 0 ? ` y el saldo a favor quedó en $${formatearMonto(saldoFavor)}` : ''}.`,
     })
     cargarPagosPendientes(condoId)
   }
@@ -702,9 +706,8 @@ export default function AdminPanel() {
     }
 
     if (!error) {
-      const tasaFormateada = formatearTasa(Number(tasaBcv))
-      setTasaBcv(tasaFormateada)
-      setMensaje(`Tasa BCV actualizada a Bs. ${tasaFormateada}`)
+      setTasaBcv(formatearTasa(Number(tasaBcv)))
+      setMensaje(`Tasa BCV actualizada a Bs. ${formatearMonto(Number(tasaBcv))}`)
       cargarCondominios()
     }
   }
@@ -726,7 +729,8 @@ export default function AdminPanel() {
       })
       const data = await res.json()
       if (res.ok && data?.tasa) {
-        const tasaFormateada = formatearTasa(Number(data.tasa))
+        const tasaFormateada = formatearMonto(Number(data.tasa))
+        const tasaIngresable = formatearTasa(Number(data.tasa))
         const fechaOficial = data?.fechaActualizacion
           ? new Date(data.fechaActualizacion)
           : null
@@ -738,7 +742,7 @@ export default function AdminPanel() {
                 year: 'numeric',
               })}`
             : ''
-        setTasaBcv(tasaFormateada)
+        setTasaBcv(tasaIngresable)
         setMensaje(`Tasa BCV sincronizada automáticamente: Bs. ${tasaFormateada}${fechaTexto}`)
         cargarCondominios()
       } else {
@@ -829,7 +833,7 @@ export default function AdminPanel() {
     const saldoFavor = Number((data as { saldo_favor?: number } | null)?.saldo_favor || 0)
     setMensaje(
       saldoFavor > 0
-        ? `Pago aprobado. El apartamento quedó con un saldo a favor de $${saldoFavor.toFixed(2)}.`
+        ? `Pago aprobado. El apartamento quedó con un saldo a favor de $${formatearMonto(saldoFavor)}.`
         : 'Pago aprobado correctamente.'
     )
     cargarPagosPendientes(condoId)
@@ -940,6 +944,19 @@ export default function AdminPanel() {
     setArchivoNuevoRecibo(null)
     if (archivoNuevoReciboRef.current) archivoNuevoReciboRef.current.value = ''
   }
+
+  // Crea una URL temporal para mostrar el archivo antes de emitir el recibo.
+  // Se libera al cambiar de archivo o salir del panel.
+  useEffect(() => {
+    if (!archivoNuevoRecibo) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setVistaPreviaArchivo(null)
+      return
+    }
+    const url = URL.createObjectURL(archivoNuevoRecibo)
+    setVistaPreviaArchivo(url)
+    return () => URL.revokeObjectURL(url)
+  }, [archivoNuevoRecibo])
 
   // El aviso se cierra solo a los 3 segundos
   useEffect(() => {
@@ -1210,6 +1227,107 @@ export default function AdminPanel() {
                   <p className="mt-1 text-xs font-medium text-red-600">{errorRecibo.texto}</p>
                 )}
               </div>
+
+              {/* Vista previa del recibo antes de emitirlo */}
+              {archivoNuevoRecibo && (() => {
+                const esWord = /\.docx?$/i.test(archivoNuevoRecibo.name)
+                const esImagen =
+                  archivoNuevoRecibo.type.startsWith('image/') ||
+                  /\.(jpe?g|png)$/i.test(archivoNuevoRecibo.name)
+                const inmuebleDelRecibo = inmuebles.find((i) => i.id === inmuebleRecibo)
+
+                return (
+                  <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-700">
+                          Vista previa antes de emitir
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {archivoNuevoRecibo.name} ·{' '}
+                          {formatearMonto(archivoNuevoRecibo.size / 1024 / 1024)} MB
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setArchivoNuevoRecibo(null)
+                          if (archivoNuevoReciboRef.current) {
+                            archivoNuevoReciboRef.current.value = ''
+                          }
+                        }}
+                        className="shrink-0 text-[11px] font-semibold text-rose-600 hover:underline"
+                      >
+                        Quitar
+                      </button>
+                    </div>
+
+                    <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1.5 rounded-lg bg-slate-50 border border-slate-200 p-2.5 text-[11px]">
+                      <div className="min-w-0">
+                        <dt className="text-slate-500">Apartamento</dt>
+                        <dd className="font-semibold text-slate-800 break-words">
+                          {inmuebleDelRecibo
+                            ? `${inmuebleDelRecibo.identificador} — ${inmuebleDelRecibo.propietario_nombre}`
+                            : 'Sin seleccionar'}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-500">Mes</dt>
+                        <dd className="font-semibold text-slate-800">
+                          {mesAnio.trim() || 'Sin definir'}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-500">Monto</dt>
+                        <dd className="font-semibold text-slate-800">
+                          ${formatearMonto(Number(montoUsd) || 0)}
+                        </dd>
+                      </div>
+                      <div className="min-w-0">
+                        <dt className="text-slate-500">Concepto</dt>
+                        <dd className="font-semibold text-slate-800 break-words">
+                          {concepto.trim() || 'Sin definir'}
+                        </dd>
+                      </div>
+                    </dl>
+
+                    {esWord ? (
+                      <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-800">
+                        Los archivos de Word no se pueden previsualizar dentro del
+                        navegador. Para revisar el recibo sin descargarlo, adjúntalo
+                        en PDF.
+                      </div>
+                    ) : vistaPreviaArchivo ? (
+                      <div className="space-y-2">
+                        {esImagen ? (
+                          // La imagen viene de un archivo local (blob), no de un servidor.
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={vistaPreviaArchivo}
+                            alt={`Vista previa de ${archivoNuevoRecibo.name}`}
+                            className="max-h-80 w-auto max-w-full mx-auto rounded-lg border border-slate-200 bg-white"
+                          />
+                        ) : (
+                          <iframe
+                            src={vistaPreviaArchivo}
+                            title="Vista previa del recibo detallado"
+                            className="w-full h-80 sm:h-96 rounded-lg border border-slate-200 bg-white"
+                          />
+                        )}
+                        <a
+                          href={vistaPreviaArchivo}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-block text-[11px] font-semibold text-blue-600 hover:underline"
+                        >
+                          Abrir en otra pestaña
+                        </a>
+                      </div>
+                    ) : null}
+                  </div>
+                )
+              })()}
+
               <button
                 type="submit"
                 disabled={subiendoDetalle}
@@ -1253,13 +1371,13 @@ export default function AdminPanel() {
                         </p>
                       )}
                       <p className="text-sm font-semibold text-blue-600 mt-1">
-                        Reportado: {p.moneda} {Number(p.monto_pagado).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        Reportado: {p.moneda} {formatearMonto(Number(p.monto_pagado))}
                       </p>
                       {Number(p.monto_usd) > 0 && (
                         <p className="text-xs text-slate-500">
-                          Equivale a <strong>${Number(p.monto_usd).toFixed(2)}</strong>
+                          Equivale a <strong>${formatearMonto(Number(p.monto_usd))}</strong>
                           {Number(p.tasa_bcv) > 0 && (
-                            <> a Bs. {formatearTasa(Number(p.tasa_bcv))}</>
+                            <> a Bs. {formatearMonto(Number(p.tasa_bcv))}</>
                           )}
                         </p>
                       )}
@@ -1328,10 +1446,7 @@ export default function AdminPanel() {
                   <p className="text-xs text-rose-700">
                     Referencia: {pagoARevertir.referencia} · Monto:{' '}
                     {pagoARevertir.moneda}{' '}
-                    {Number(pagoARevertir.monto_pagado).toLocaleString('es-VE', {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}
+                    {formatearMonto(Number(pagoARevertir.monto_pagado))}
                   </p>
                   <p className="text-xs text-rose-700">
                     Se deshace el reparto de este pago y se restaura el saldo anterior.
@@ -1384,11 +1499,8 @@ export default function AdminPanel() {
                           </p>
                           <p className="text-xs text-slate-500">
                             Ref: {p.referencia} · {p.moneda}{' '}
-                            {Number(p.monto_pagado).toLocaleString('es-VE', {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 2,
-                            })}
-                            {Number(p.monto_usd) > 0 && ` (≈ $${Number(p.monto_usd).toFixed(2)})`}
+                            {formatearMonto(Number(p.monto_pagado))}
+                            {Number(p.monto_usd) > 0 && ` (≈ $${formatearMonto(Number(p.monto_usd))})`}
                           </p>
                           {p.created_at && (
                             <p className="text-xs text-slate-400 mt-0.5">
@@ -1455,7 +1567,7 @@ export default function AdminPanel() {
                     {reciboAEliminar.inmuebles?.identificador} — {reciboAEliminar.mes_anio}
                   </p>
                   <p className="text-xs text-rose-700">
-                    {reciboAEliminar.concepto} · ${Number(reciboAEliminar.monto_usd).toFixed(2)}
+                    {reciboAEliminar.concepto} · ${formatearMonto(Number(reciboAEliminar.monto_usd))}
                   </p>
                   {reciboAEliminar.detalle_path && (
                     <p className="text-xs text-rose-700">
@@ -1511,7 +1623,7 @@ export default function AdminPanel() {
                               {r.inmuebles?.identificador} — {r.mes_anio}
                             </p>
                             <p className="text-xs text-slate-500">
-                              {r.concepto} · ${Number(r.monto_usd).toFixed(2)}
+                              {r.concepto} · ${formatearMonto(Number(r.monto_usd))}
                             </p>
                             <p className="text-xs text-slate-400 mt-0.5">
                               {r.estado}
